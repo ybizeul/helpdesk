@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useMemo, useCallback, useRef } from 'react'
 import { useParams } from 'react-router-dom'
-import { Title, Text, Paper, Badge, Stack, Group, Box, ActionIcon, Tooltip, Alert, Button as MButton, Modal, Menu, Avatar, Skeleton, TextInput, Table, Anchor, UnstyledButton } from '@mantine/core'
+import { Title, Text, Paper, Badge, Stack, Group, Box, ActionIcon, Tooltip, Alert, Button as MButton, Modal, Menu, Avatar, Skeleton, TextInput, Table, Anchor, UnstyledButton, useComputedColorScheme } from '@mantine/core'
 import { IconRefresh, IconSend, IconArrowLeft, IconTrash, IconExternalLink, IconCheck } from '@tabler/icons-react'
 import { api } from '../api/client'
 import { formatDistanceToNow } from 'date-fns'
@@ -87,6 +87,84 @@ function sanitizeHtml(html: string): string {
   })
 }
 
+// Customer emails often hard-code their own colors (Outlook writes
+// `color: rgb(0, 0, 0)` on every run of text). On a dark surface that renders
+// as black-on-dark, so in dark mode we drop the email's text/background colors
+// when they clash with the surface and let the message inherit the theme's
+// colors instead. Light mode is left untouched.
+const DARK_MODE_MAX_TEXT_BRIGHTNESS = 110
+const DARK_MODE_MIN_BACKGROUND_BRIGHTNESS = 200
+
+let colorProbe: CanvasRenderingContext2D | null | undefined
+
+// Perceived brightness (0-255) of any CSS color, or null if the value isn't a valid color.
+// The canvas normalizes named/hex/rgb() colors and ignores invalid values, so an
+// unchanged sentinel means the input was rejected.
+function cssColorBrightness(value: string): number | null {
+  if (colorProbe === undefined) colorProbe = document.createElement('canvas').getContext('2d')
+  if (!colorProbe) return null
+  const sentinel = '#010203'
+  colorProbe.fillStyle = sentinel
+  colorProbe.fillStyle = value
+  const normalized = String(colorProbe.fillStyle)
+  if (normalized === sentinel) return null
+
+  let r: number, g: number, b: number
+  const hex = normalized.match(/^#([0-9a-f]{6})$/i)
+  const rgb = normalized.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)/i)
+  if (hex) {
+    const n = parseInt(hex[1], 16)
+    r = (n >> 16) & 255
+    g = (n >> 8) & 255
+    b = n & 255
+  } else if (rgb) {
+    r = Number(rgb[1])
+    g = Number(rgb[2])
+    b = Number(rgb[3])
+  } else {
+    return null
+  }
+  return 0.299 * r + 0.587 * g + 0.114 * b
+}
+
+function isUnreadableOnDark(value: string, role: 'text' | 'background'): boolean {
+  const brightness = cssColorBrightness(value)
+  if (brightness === null) return false
+  return role === 'text'
+    ? brightness < DARK_MODE_MAX_TEXT_BRIGHTNESS
+    : brightness > DARK_MODE_MIN_BACKGROUND_BRIGHTNESS
+}
+
+function adaptEmailColorsForDarkMode(html: string): string {
+  // Parsed in an inert document: no scripts run and no images load.
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  doc.body.querySelectorAll('*').forEach((el) => {
+    // Legacy presentational attributes: <font color>, <td bgcolor>, ...
+    const colorAttr = el.getAttribute('color')
+    if (colorAttr !== null && isUnreadableOnDark(colorAttr, 'text')) el.removeAttribute('color')
+    const bgAttr = el.getAttribute('bgcolor')
+    if (bgAttr !== null && isUnreadableOnDark(bgAttr, 'background')) el.removeAttribute('bgcolor')
+
+    const style = el.getAttribute('style')
+    if (!style) return
+    const declarations = style.split(';')
+    const kept = declarations.filter((declaration) => {
+      const colon = declaration.indexOf(':')
+      if (colon === -1) return true
+      const property = declaration.slice(0, colon).trim().toLowerCase()
+      const value = declaration.slice(colon + 1).replace(/!\s*important\s*$/i, '').trim()
+      if (property === 'color') return !isUnreadableOnDark(value, 'text')
+      if (property === 'background-color' || property === 'background') return !isUnreadableOnDark(value, 'background')
+      return true
+    })
+    if (kept.length === declarations.length) return
+    const remaining = kept.join(';').trim()
+    if (remaining) el.setAttribute('style', remaining)
+    else el.removeAttribute('style')
+  })
+  return doc.body.innerHTML
+}
+
 function withAuthTokenIfNeeded(rawUrl: string): string {
   try {
     const url = new URL(rawUrl, window.location.origin)
@@ -129,11 +207,13 @@ function touchDistance(t1: { clientX: number; clientY: number }, t2: { clientX: 
 }
 
 function MessageBody({ msg, isOutgoing, onOpenImage }: { msg: any; isOutgoing?: boolean; onOpenImage: (src: string) => void }) {
+  const colorScheme = useComputedColorScheme('light')
   if (msg.html) {
     const safe = useMemo(() => {
       const html = sanitizeHtml(msg.html)
-      return isOutgoing ? stripSignature(html) : html
-    }, [msg.html, isOutgoing])
+      const themed = colorScheme === 'dark' ? adaptEmailColorsForDarkMode(html) : html
+      return isOutgoing ? stripSignature(themed) : themed
+    }, [msg.html, isOutgoing, colorScheme])
     const refCallback = useCallback((node: HTMLDivElement | null) => {
       if (!node) return
       node.querySelectorAll('a').forEach((link) => {
