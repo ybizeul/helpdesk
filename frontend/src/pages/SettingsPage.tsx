@@ -10,6 +10,7 @@ import Image from '@tiptap/extension-image'
 import Placeholder from '@tiptap/extension-placeholder'
 import { RichTextEditor } from '@mantine/tiptap'
 import { api } from '../api/client'
+import { CustomerDataPanel } from '../components/CustomerDataPanel'
 
 interface SettingsPageProps {
   onSiteNameChange?: (name: string) => void
@@ -260,7 +261,8 @@ export function SettingsPage({ onSiteNameChange, mailboxes: propMailboxes = [], 
             </Tabs.Panel>
 
             <Tabs.Panel value="tools" pt="md">
-              <Stack maw={500}>
+              <Stack maw={700}>
+                <CustomerDataPanel />
                 <Text size="sm" c="dimmed">Rebuilds the text, HTML, attachments and thread topic of every case from its stored original emails. It can take a while on a large database.</Text>
                 <Button
                   variant="light"

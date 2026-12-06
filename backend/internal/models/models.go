@@ -78,6 +78,26 @@ type Ticket struct {
 	Unread        bool           `bson:"unread" json:"unread"`
 	CreatedAt     time.Time      `bson:"created_at" json:"created_at"`
 	UpdatedAt     time.Time      `bson:"updated_at" json:"updated_at"`
+	// ErasedAt is set when the customer's data was removed from the case but
+	// the case itself was kept for statistics.
+	ErasedAt *time.Time `bson:"erased_at,omitempty" json:"erased_at,omitempty"`
+}
+
+// AuditEntry records an export or an erasure of a customer's data. It holds no
+// content: the customer is identified by a hash of the email address only.
+type AuditEntry struct {
+	ID           string    `bson:"_id,omitempty" json:"id"`
+	At           time.Time `bson:"at" json:"at"`
+	ActorID      string    `bson:"actor_id" json:"actor_id"`
+	ActorName    string    `bson:"actor_name" json:"actor_name"`
+	Action       string    `bson:"action" json:"action"`
+	Mode         string    `bson:"mode,omitempty" json:"mode,omitempty"`
+	SubjectHash  string    `bson:"subject_hash" json:"subject_hash"`
+	Cases        int       `bson:"cases" json:"cases"`
+	Messages     int       `bson:"messages" json:"messages"`
+	Attachments  int       `bson:"attachments" json:"attachments"`
+	SkippedCases int       `bson:"skipped_cases,omitempty" json:"skipped_cases,omitempty"`
+	Failed       int       `bson:"failed,omitempty" json:"failed,omitempty"`
 }
 
 type User struct {

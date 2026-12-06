@@ -42,6 +42,44 @@ async function requestWithout401Reload<T>(path: string, options?: RequestInit): 
   return res.json()
 }
 
+export interface CustomerCase {
+  id: string
+  number: number
+  subject: string
+  mailbox_id?: string
+  status: string
+  role: 'requester' | 'participant'
+  messages: number
+  private_notes: number
+  attachments: number
+  erased?: boolean
+  created_at: string
+  updated_at: string
+}
+
+interface CustomerTotals { cases: number; messages: number; attachments: number }
+
+export interface CustomerLookup {
+  email: string
+  requester: CustomerTotals
+  participant: CustomerTotals
+  cases: CustomerCase[]
+}
+
+export interface CustomerErase {
+  email: string
+  mode: 'delete' | 'anonymize'
+  dry_run: boolean
+  cases: number
+  messages: number
+  attachments: number
+  deleted: number
+  anonymized: number
+  failed: number
+  not_erased: Array<{ id: string; number: number; subject: string }>
+  note?: string
+}
+
 // Tickets
 export const api = {
   tickets: {
@@ -109,6 +147,36 @@ export const api = {
         `/attachments/cleanup${dryRun ? '?dry_run=true' : ''}`,
         { method: 'POST' },
       ),
+  },
+  customers: {
+    lookup: (email: string) => request<CustomerLookup>(`/customers?${new URLSearchParams({ email })}`),
+    erase: (email: string, mode: 'delete' | 'anonymize', dryRun = false) =>
+      request<CustomerErase>('/customers/erase', { method: 'POST', body: JSON.stringify({ email, mode, dry_run: dryRun }) }),
+    // The archive needs the auth header, so it is fetched and saved as a file.
+    export: async (email: string, includePrivate: boolean) => {
+      const headers: Record<string, string> = {}
+      if (authToken) headers['Authorization'] = `Bearer ${authToken}`
+      const qs = new URLSearchParams({ email, include_private: String(includePrivate) })
+      const res = await fetch(`${API_BASE}/customers/export?${qs}`, { headers })
+      if (res.status === 401) {
+        localStorage.removeItem('token')
+        window.location.reload()
+        throw new Error('Session expired')
+      }
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}))
+        throw new Error(body?.error?.message || res.statusText)
+      }
+      const blob = await res.blob()
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `customer-export-${new Date().toISOString().slice(0, 10)}.zip`
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      URL.revokeObjectURL(url)
+    },
   },
   stats: () => request<any>('/stats'),
   login: (email: string, password: string) => request<any>('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }),

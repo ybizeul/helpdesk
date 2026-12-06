@@ -52,6 +52,7 @@ func (db *DB) Attachments() *mongo.Collection { return db.database.Collection("a
 func (db *DB) Settings() *mongo.Collection    { return db.database.Collection("settings") }
 func (db *DB) Counters() *mongo.Collection    { return db.database.Collection("counters") }
 func (db *DB) Passkeys() *mongo.Collection    { return db.database.Collection("passkeys") }
+func (db *DB) AuditLog() *mongo.Collection    { return db.database.Collection("audit_log") }
 func (db *DB) Mailboxes() *mongo.Collection   { return db.database.Collection("mailboxes") }
 
 // NextTicketNumber atomically increments and returns the next ticket number.
@@ -254,6 +255,7 @@ func (db *DB) EnsureIndexes(ctx context.Context) error {
 		{"passkeys", mongo.IndexModel{Keys: bson.D{{Key: "credential_id", Value: 1}}, Options: options.Index().SetUnique(true)}},
 		{"mailboxes", mongo.IndexModel{Keys: bson.D{{Key: "slug", Value: 1}}, Options: options.Index().SetUnique(true)}},
 		{"tickets", mongo.IndexModel{Keys: bson.D{{Key: "mailbox_id", Value: 1}}}},
+		{"audit_log", mongo.IndexModel{Keys: bson.D{{Key: "at", Value: -1}}}},
 	}
 	for _, idx := range indexes {
 		_, err := db.database.Collection(idx.collection).Indexes().CreateOne(ctx, idx.model)

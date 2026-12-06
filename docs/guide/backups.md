@@ -13,6 +13,7 @@ Everything Helpdesk knows is in one MongoDB database, named `helpdesk` unless yo
 | `mailboxes` | Mailboxes, with their IMAP and SMTP settings and passwords. |
 | `settings` | A single document with global settings, including the OIDC client secret, the Hupload API key and the Pushover token. |
 | `counters` | The case number sequence. |
+| `audit_log` | A record of customer data exports and erasures. |
 
 See the [data model](../data-model) for the fields.
 
@@ -21,6 +22,10 @@ See the [data model](../data-model) for the fields.
 - **The environment**: `JWT_SECRET`, `MONGO_URI` and the other [variables](../configuration). Keep them with your deployment files or in your secret manager. Without the same `JWT_SECRET`, restoring is still fine, but everybody has to sign in again.
 - **Files uploaded to Hupload**, if you use the [integration](./hupload). Back up Hupload separately. Helpdesk only stores the address of each share.
 - **Your mail server.** Do not count on it as a backup of the cases. Mail you delete from a case is moved out of the inbox (see the [Deleted folder](./mailboxes#folders)), and your provider may purge old mail.
+
+::: info Erased data stays in older backups
+[Erasing a customer](./customer-data) removes their data from the database, not from backups taken before. Keep backups for a limited time, and if a backup is restored, erase again whoever was erased since: the `audit_log` tells you who, as hashes of their addresses.
+:::
 
 ::: warning Treat backups as secrets
 A backup contains mailbox passwords, the single sign-on client secret, API keys, and every customer email. Store backups encrypted, with the same care as the database itself.
