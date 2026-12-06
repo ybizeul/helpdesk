@@ -64,7 +64,7 @@ What happens:
 - The survivor takes the **subject** of the case that holds the newest message.
 - The survivor is marked unread. Its owner, status and mailbox stay as they were on the surviving case.
 
-A toast confirms with **Merged 3 cases into #1042**.
+A notification confirms with **Merged 3 cases into #1042**.
 
 ::: warning Merging cannot be undone
 The other cases are deleted for good. Only merge cases that belong to the same mailbox: the surviving case keeps its own mailbox, so messages from another mailbox would end up there.
