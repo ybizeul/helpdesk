@@ -53,6 +53,9 @@ Before it listens, the server goes through these steps, in this order. A failure
 6. **Create the indexes**. The search index is built last, and a failure is logged without stopping the start.
 7. **Make sure an admin exists**. On an empty database, it creates `admin@localhost` with `INIT_PASSWORD`, or with a random password that is not shown. When `INIT_PASSWORD` is set, it sets the password of the first admin.
 8. **Run migrations**: rename the old status `open` to `active`, and, if there is no mailbox, create the **Default** mailbox from the old settings, and attach existing cases and users to it.
+9. **One-time repairs**, each recorded in the settings document once done. A failure is logged, does not stop the start, and is retried at the next start:
+   - give each attachment the `ticket_id` of the case that refers to it, when it has none or its case no longer exists. Downloads only serve files of the case they are asked from.
+   - replace the guessable password that older versions gave to accounts created by single sign-on with a random one.
 
 Stored emails are not parsed again at start. An admin can do it on demand with **Re-parse all emails** in **Settings**, **Tools**.
 

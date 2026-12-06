@@ -55,9 +55,9 @@ In the API, a case is a **ticket**. Statuses are `unassigned`, `active`, `waitin
 | Route | Description |
 | --- | --- |
 | `GET /tickets` | List cases. See the query parameters below. |
-| `POST /tickets` | Create a case. Returns `201` with the case. |
+| `POST /tickets` | Create a case from `subject` (required), `mailbox_id`, `requester`, `priority` (default `normal`) and `tags`. Other fields, messages included, are ignored: send the first message with `POST /tickets/{id}/reply`. Returns `201` with the case. |
 | `GET /tickets/{id}` | One case, with its messages. Marks it as read. `{id}` is the case id, **or the case number**, for example `/tickets/1042`. |
-| `PUT /tickets/{id}` | Change fields of the case. Protected fields are ignored: `id`, `number`, `mailbox_id`, `messages`, `owner_id`, `created_at`, thread and Hupload fields. |
+| `PUT /tickets/{id}` | Change `subject`, `status`, `priority`, `tags` or `requester`. Other fields are ignored. `400 INVALID_UPDATE` for an empty subject or an unknown status or priority. |
 | `DELETE /tickets/{id}` | **Admin.** Delete the case and move its source emails to the Deleted folder. |
 | `POST /tickets/{id}/reply` | Reply to the requester. |
 | `POST /tickets/{id}/note` | Add a private note. |

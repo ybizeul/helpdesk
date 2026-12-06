@@ -212,6 +212,205 @@ func (db *DB) SanitizeTicketText(ctx context.Context) error {
 	return nil
 }
 
+// oidcPasswordSentinelField records on the global settings document that
+// ResetGuessableOIDCPasswords has completed.
+const oidcPasswordSentinelField = "oidc_passwords_reset_at"
+
+// guessableOIDCPasswords lists the passwords that single sign-on accounts used
+// to get: "oidc-" and the time of creation to the second. The password was
+// computed just before the account's created_at, so the second before counts.
+func guessableOIDCPasswords(createdAt time.Time) []string {
+	t := createdAt.UTC().Truncate(time.Second)
+	return []string{
+		"oidc-" + t.Format("20060102150405"),
+		"oidc-" + t.Add(-time.Second).Format("20060102150405"),
+	}
+}
+
+// ResetGuessableOIDCPasswords gives a random password to the single sign-on
+// accounts still on the guessable one, so local login cannot reach them.
+// Accounts whose password was changed since are left alone.
+func (db *DB) ResetGuessableOIDCPasswords(ctx context.Context) error {
+	var sentinel struct {
+		At *time.Time `bson:"oidc_passwords_reset_at"`
+	}
+	if err := db.Settings().FindOne(ctx, bson.M{"_id": "global"}).Decode(&sentinel); err == nil && sentinel.At != nil {
+		return nil
+	}
+
+	cur, err := db.Users().Find(ctx, bson.M{"password_hash": bson.M{"$ne": ""}},
+		options.Find().SetProjection(bson.M{"_id": 1, "email": 1, "password_hash": 1, "created_at": 1}))
+	if err != nil {
+		return fmt.Errorf("list users: %w", err)
+	}
+	var users []models.User
+	if err := cur.All(ctx, &users); err != nil {
+		return fmt.Errorf("decode users: %w", err)
+	}
+
+	for _, u := range users {
+		guessable := false
+		for _, pwd := range guessableOIDCPasswords(u.CreatedAt) {
+			if VerifyPassword(pwd, u.PasswordHash) {
+				guessable = true
+				break
+			}
+		}
+		if !guessable {
+			continue
+		}
+		oid, err := bson.ObjectIDFromHex(u.ID)
+		if err != nil {
+			return fmt.Errorf("user %s: %w", u.ID, err)
+		}
+		if _, err := db.Users().UpdateByID(ctx, oid, bson.M{"$set": bson.M{"password_hash": HashPassword(RandomPassword())}}); err != nil {
+			return fmt.Errorf("reset password of %s: %w", u.Email, err)
+		}
+		slog.Info("migration: replaced the guessable password of a single sign-on user", "email", u.Email)
+	}
+
+	_, err = db.Settings().UpdateOne(ctx,
+		bson.M{"_id": "global"},
+		bson.M{"$set": bson.M{oidcPasswordSentinelField: time.Now().UTC()}},
+		options.UpdateOne().SetUpsert(true),
+	)
+	if err != nil {
+		return fmt.Errorf("record oidc password sentinel: %w", err)
+	}
+	return nil
+}
+
+// attachmentOwnerSentinelField records on the global settings document that
+// BackfillAttachmentTicketIDs has completed.
+const attachmentOwnerSentinelField = "attachment_ticket_ids_backfilled_at"
+
+// attachmentRef is one message attachment reference: the case that holds it
+// and the id of the stored file.
+type attachmentRef struct {
+	TicketID string
+	FileID   bson.ObjectID
+}
+
+// BackfillAttachmentTicketIDs stamps each stored file with the case whose
+// messages refer to it. Files received with a new case used to be stored
+// without a ticket_id, and files of merged cases kept the id of a case that no
+// longer exists. Downloads require the ids to match, so these files would be
+// unreachable otherwise.
+func (db *DB) BackfillAttachmentTicketIDs(ctx context.Context) error {
+	var sentinel struct {
+		At *time.Time `bson:"attachment_ticket_ids_backfilled_at"`
+	}
+	if err := db.Settings().FindOne(ctx, bson.M{"_id": "global"}).Decode(&sentinel); err == nil && sentinel.At != nil {
+		return nil
+	}
+
+	live := map[string]struct{}{}
+	tickets, err := db.Tickets().Find(ctx, bson.M{}, options.Find().SetProjection(bson.M{"_id": 1}))
+	if err != nil {
+		return fmt.Errorf("list tickets: %w", err)
+	}
+	for tickets.Next(ctx) {
+		var t struct {
+			ID string `bson:"_id"`
+		}
+		if err := tickets.Decode(&t); err != nil {
+			tickets.Close(ctx)
+			return fmt.Errorf("decode ticket: %w", err)
+		}
+		live[t.ID] = struct{}{}
+	}
+	tickets.Close(ctx)
+
+	owners := map[bson.ObjectID]string{}
+	files, err := db.Attachments().Find(ctx, bson.M{}, options.Find().SetProjection(bson.M{"_id": 1, "ticket_id": 1}))
+	if err != nil {
+		return fmt.Errorf("list attachments: %w", err)
+	}
+	for files.Next(ctx) {
+		var f struct {
+			ID       bson.ObjectID `bson:"_id"`
+			TicketID string        `bson:"ticket_id"`
+		}
+		if err := files.Decode(&f); err != nil {
+			files.Close(ctx)
+			return fmt.Errorf("decode attachment: %w", err)
+		}
+		owners[f.ID] = f.TicketID
+	}
+	files.Close(ctx)
+
+	var refs []attachmentRef
+	cur, err := db.Tickets().Aggregate(ctx, []bson.D{
+		{{Key: "$project", Value: bson.M{"messages.attachments.attachment_id": 1}}},
+		{{Key: "$unwind", Value: "$messages"}},
+		{{Key: "$unwind", Value: "$messages.attachments"}},
+		{{Key: "$match", Value: bson.M{"messages.attachments.attachment_id": bson.M{"$exists": true, "$ne": ""}}}},
+		{{Key: "$project", Value: bson.M{"ticket": "$_id", "file": "$messages.attachments.attachment_id"}}},
+	})
+	if err != nil {
+		return fmt.Errorf("list attachment references: %w", err)
+	}
+	for cur.Next(ctx) {
+		var row struct {
+			Ticket string `bson:"ticket"`
+			File   string `bson:"file"`
+		}
+		if err := cur.Decode(&row); err != nil {
+			cur.Close(ctx)
+			return fmt.Errorf("decode attachment reference: %w", err)
+		}
+		if oid, err := bson.ObjectIDFromHex(row.File); err == nil {
+			refs = append(refs, attachmentRef{TicketID: row.Ticket, FileID: oid})
+		}
+	}
+	cur.Close(ctx)
+
+	fixed := 0
+	for ticketID, ids := range attachmentOwnerFixes(live, owners, refs) {
+		res, err := db.Attachments().UpdateMany(ctx,
+			bson.M{"_id": bson.M{"$in": ids}},
+			bson.M{"$set": bson.M{"ticket_id": ticketID}},
+		)
+		if err != nil {
+			return fmt.Errorf("assign attachments to ticket %s: %w", ticketID, err)
+		}
+		fixed += int(res.ModifiedCount)
+	}
+	if fixed > 0 {
+		slog.Info("migration: assigned attachments to their cases", "count", fixed)
+	}
+
+	_, err = db.Settings().UpdateOne(ctx,
+		bson.M{"_id": "global"},
+		bson.M{"$set": bson.M{attachmentOwnerSentinelField: time.Now().UTC()}},
+		options.UpdateOne().SetUpsert(true),
+	)
+	if err != nil {
+		return fmt.Errorf("record attachment backfill sentinel: %w", err)
+	}
+	return nil
+}
+
+// attachmentOwnerFixes returns, per case, the files to stamp with its id. A
+// file is only moved when it has no owner or its owner no longer exists: a
+// file that belongs to another live case stays with it, so a reference copied
+// into a case does not hand that case someone else's file.
+func attachmentOwnerFixes(live map[string]struct{}, owners map[bson.ObjectID]string, refs []attachmentRef) map[string][]bson.ObjectID {
+	fixes := map[string][]bson.ObjectID{}
+	for _, ref := range refs {
+		owner, exists := owners[ref.FileID]
+		if !exists || owner == ref.TicketID {
+			continue
+		}
+		if _, alive := live[owner]; owner != "" && alive {
+			continue
+		}
+		fixes[ref.TicketID] = append(fixes[ref.TicketID], ref.FileID)
+		owners[ref.FileID] = ref.TicketID
+	}
+	return fixes
+}
+
 // sanitizeTicketFields returns the $set fields needed to make a ticket's text
 // valid UTF-8, or an empty map when it is already clean.
 func sanitizeTicketFields(t models.Ticket) bson.M {

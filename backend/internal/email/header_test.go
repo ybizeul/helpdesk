@@ -43,6 +43,12 @@ func TestDecodeHeader(t *testing.T) {
 			in:   "=?nope?Q?broken",
 			want: "=?nope?Q?broken",
 		},
+		{
+			// "hello\r\nBcc: victim@evil.test", base64 encoded.
+			name: "line breaks inside an encoded-word become spaces",
+			in:   "=?utf-8?b?aGVsbG8NCkJjYzogdmljdGltQGV2aWwudGVzdA==?=",
+			want: "hello  Bcc: victim@evil.test",
+		},
 	}
 
 	for _, tt := range tests {
@@ -74,5 +80,36 @@ func TestParseMIMEBody_DecodesEncodedSubjectAndThreadTopic(t *testing.T) {
 	}
 	if parsed.ThreadTopic != want {
 		t.Fatalf("thread topic\n got: %q\nwant: %q", parsed.ThreadTopic, want)
+	}
+}
+
+func TestBuildMessageKeepsHeaderValuesOnOneLine(t *testing.T) {
+	injected := "hello\r\nBcc: victim@evil.test"
+	msg := string(buildMessage(
+		"support@example.com",
+		"alice@example.com\r\nBcc: to@evil.test",
+		[]string{"bob@example.com\nBcc: cc@evil.test"},
+		injected,
+		"<id@example.com>",
+		"body", "",
+		ReplyHeaders{
+			ThreadTopic: injected,
+			InReplyTo:   "<a@example.com>\r\nBcc: reply@evil.test",
+			References:  []string{"<b@example.com>\r\nBcc: refs@evil.test"},
+		},
+		nil,
+	))
+
+	head, _, _ := strings.Cut(msg, "\r\n\r\n")
+	for _, line := range strings.Split(head, "\r\n") {
+		if strings.HasPrefix(strings.ToLower(line), "bcc:") {
+			t.Fatalf("injected header line in outgoing message: %q", line)
+		}
+	}
+	if strings.ContainsAny(strings.ReplaceAll(head, "\r\n", ""), "\r\n") {
+		t.Fatalf("stray line break in headers:\n%s", head)
+	}
+	if !strings.Contains(head, "Thread-Topic: hello  Bcc: victim@evil.test\r\n") {
+		t.Fatalf("thread topic not folded onto one line:\n%s", head)
 	}
 }

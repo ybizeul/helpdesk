@@ -30,6 +30,16 @@ func HashPassword(password string) string {
 	)
 }
 
+// RandomPassword returns a password nobody knows, for accounts that must not
+// be reachable with a password, such as single sign-on users.
+func RandomPassword() string {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
 func VerifyPassword(password, encoded string) bool {
 	parts := strings.SplitN(encoded, ".", 2)
 	if len(parts) != 2 {

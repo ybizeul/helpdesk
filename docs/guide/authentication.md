@@ -24,7 +24,7 @@ Local accounts are created by admins in **Users**. A person can change their own
 
 After **8 failed attempts** within 15 minutes for the same email address from the same network address, further attempts are refused for 15 minutes with `429 RATE_LIMITED`, and the sign-in page shows **too many login attempts, please try again later**. A successful sign-in clears the count. The counters live in memory, so they reset when the server restarts.
 
-The network address is the first entry of `X-Forwarded-For`, or `X-Real-IP`, or else the address of the connection. Behind a reverse proxy, make sure your proxy **sets** `X-Forwarded-For` itself instead of passing along the client's value. Otherwise a client can choose its own address and avoid the limit.
+The network address is the address of the connection. Only when the connection comes from a proxy listed in [`TRUSTED_PROXIES`](../configuration#environment-variables) (by default, a proxy on the same host) does Helpdesk read `X-Forwarded-For`: it takes the last entry that is not a trusted proxy, or else `X-Real-IP`. A client that sends these headers itself cannot choose its address. If your proxy runs on another machine or in another container, add its address to `TRUSTED_PROXIES`, or every client appears to come from the proxy.
 
 ## Single sign-on with OIDC {#oidc}
 
@@ -59,7 +59,7 @@ Open **Settings → Global → OIDC**.
 
 Press **Save Authentication Settings**.
 
-Helpdesk asks the provider for the scopes `openid`, `profile`, `email` and `groups`. The provider must return an **`email`** claim: without one, sign-in fails with **oidc account does not provide an email claim**. The name shown in Helpdesk comes from the `name` claim, then `preferred_username`, then the email.
+Helpdesk asks the provider for the scopes `openid`, `profile`, `email` and `groups`. The provider must return an **`email`** claim: without one, sign-in fails with **oidc account does not provide an email claim**. Accounts are matched by email, so when the provider sends `email_verified: false`, sign-in is refused with **the identity provider reports this email address as not verified**. A provider that does not send `email_verified` at all is accepted; make sure it does not let people choose an email address they do not own. The name shown in Helpdesk comes from the `name` claim, then `preferred_username`, then the email.
 
 ### 3. Sign in
 

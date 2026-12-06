@@ -27,6 +27,10 @@ func main() {
 	listenAddr := envOr("LISTEN_ADDR", ":8080")
 
 	api.InitJWTSecret(os.Getenv("JWT_SECRET"))
+	if err := api.InitTrustedProxies(os.LookupEnv("TRUSTED_PROXIES")); err != nil {
+		slog.Error("invalid TRUSTED_PROXIES", "error", err)
+		os.Exit(1)
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -83,6 +87,17 @@ func main() {
 		slog.Error("failed to run migrations", "error", err)
 		os.Exit(1)
 	}
+
+	// Without it some older attachments cannot be downloaded, but the server
+	// still works, and the backfill is retried on the next start.
+	backfillCtx, cancelBackfill := context.WithTimeout(context.Background(), 5*time.Minute)
+	if err := db.BackfillAttachmentTicketIDs(backfillCtx); err != nil {
+		slog.Error("failed to assign attachments to their cases", "error", err)
+	}
+	if err := db.ResetGuessableOIDCPasswords(backfillCtx); err != nil {
+		slog.Error("failed to replace guessable single sign-on passwords; retrying at next start", "error", err)
+	}
+	cancelBackfill()
 
 	apiRouter := api.NewRouter(db)
 	frontend := frontendHandler()

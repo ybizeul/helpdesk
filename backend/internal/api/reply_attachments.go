@@ -266,20 +266,28 @@ func outgoingFromUploads(uploads []replyUpload) []email.OutgoingAttachment {
 	return out
 }
 
+// findTicketAttachment loads a stored file only if it belongs to the ticket,
+// so a reference copied from another case cannot reach that case's files.
+func (h *handlers) findTicketAttachment(ctx context.Context, ticketID, attachmentID string) (models.Attachment, error) {
+	var stored models.Attachment
+	aid, err := bson.ObjectIDFromHex(attachmentID)
+	if err != nil {
+		return stored, fmt.Errorf("invalid attachment id %q", attachmentID)
+	}
+	err = h.db.Attachments().FindOne(ctx, bson.M{"_id": aid, "ticket_id": ticketID}).Decode(&stored)
+	return stored, err
+}
+
 // loadOutgoingAttachments reads the stored bytes of a message's attachments so
 // the message can be sent again.
-func (h *handlers) loadOutgoingAttachments(ctx context.Context, atts []models.MessageAttachment) ([]email.OutgoingAttachment, error) {
+func (h *handlers) loadOutgoingAttachments(ctx context.Context, ticketID string, atts []models.MessageAttachment) ([]email.OutgoingAttachment, error) {
 	var out []email.OutgoingAttachment
 	for _, att := range atts {
 		data := att.Data
 		filename, contentType := att.Filename, att.ContentType
 		if len(data) == 0 && att.AttachmentID != "" {
-			aid, err := bson.ObjectIDFromHex(att.AttachmentID)
+			stored, err := h.findTicketAttachment(ctx, ticketID, att.AttachmentID)
 			if err != nil {
-				return nil, fmt.Errorf("invalid attachment id %q", att.AttachmentID)
-			}
-			var stored models.Attachment
-			if err := h.db.Attachments().FindOne(ctx, bson.M{"_id": aid}).Decode(&stored); err != nil {
 				return nil, fmt.Errorf("attachment %q not found: %w", att.Filename, err)
 			}
 			data = stored.Data

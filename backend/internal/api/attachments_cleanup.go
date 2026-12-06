@@ -31,8 +31,9 @@ type orphanAttachmentResult struct {
 // no message refers to any more, and deletes them unless dryRun is set.
 //
 // A file is kept when any message of any case lists its id. The ticket_id on
-// the file is not used: files received with a new case are stored without
-// one, and files of merged cases carry the id of a case that no longer exists.
+// the file is not used: older files received with a new case were stored
+// without one, and older files of merged cases carry the id of a case that no
+// longer exists.
 // Cases deleted before the cleanup of deleted cases existed left files behind,
 // and so did a re-parse of the original emails, which replaces the references.
 func cleanupOrphanAttachments(ctx context.Context, db *store.DB, dryRun bool, now time.Time) (orphanAttachmentResult, error) {

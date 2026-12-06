@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -43,24 +42,7 @@ func cleanupLoginRates(now time.Time) {
 
 func loginRateKey(r *http.Request, email string) string {
 	email = strings.ToLower(strings.TrimSpace(email))
-	ip := strings.TrimSpace(r.Header.Get("X-Forwarded-For"))
-	if ip != "" {
-		if i := strings.Index(ip, ","); i >= 0 {
-			ip = strings.TrimSpace(ip[:i])
-		}
-	}
-	if ip == "" {
-		ip = strings.TrimSpace(r.Header.Get("X-Real-IP"))
-	}
-	if ip == "" {
-		host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
-		if err == nil {
-			ip = host
-		} else {
-			ip = strings.TrimSpace(r.RemoteAddr)
-		}
-	}
-	return email + "|" + ip
+	return email + "|" + clientIP(r)
 }
 
 func loginAllowed(key string, now time.Time) bool {

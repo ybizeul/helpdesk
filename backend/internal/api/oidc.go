@@ -33,12 +33,36 @@ type oidcDiscoveryDocument struct {
 }
 
 type oidcUserInfo struct {
-	Sub               string   `json:"sub"`
-	Email             string   `json:"email"`
-	EmailVerified     bool     `json:"email_verified"`
-	Name              string   `json:"name"`
-	PreferredUsername string   `json:"preferred_username"`
-	Groups            []string `json:"groups"`
+	Sub               string            `json:"sub"`
+	Email             string            `json:"email"`
+	EmailVerified     *oidcFlexibleBool `json:"email_verified"`
+	Name              string            `json:"name"`
+	PreferredUsername string            `json:"preferred_username"`
+	Groups            []string          `json:"groups"`
+}
+
+// oidcFlexibleBool accepts a JSON boolean or the strings "true" and "false":
+// some providers, such as Amazon Cognito, send email_verified as a string.
+type oidcFlexibleBool bool
+
+func (b *oidcFlexibleBool) UnmarshalJSON(data []byte) error {
+	switch strings.Trim(strings.ToLower(string(data)), `"`) {
+	case "true":
+		*b = true
+	case "false":
+		*b = false
+	default:
+		return fmt.Errorf("invalid boolean %s", data)
+	}
+	return nil
+}
+
+// emailMarkedUnverified reports whether the provider says the email address
+// was not verified. Accounts are matched by email, so trusting such an address
+// would let anyone who can set it sign in as the existing user. Providers that
+// do not send the claim at all are accepted.
+func (info oidcUserInfo) emailMarkedUnverified() bool {
+	return info.EmailVerified != nil && !bool(*info.EmailVerified)
 }
 
 type oidcStateEntry struct {
@@ -317,6 +341,10 @@ func (h *handlers) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "OIDC_EMAIL_REQUIRED", "oidc account does not provide an email claim")
 		return
 	}
+	if info.emailMarkedUnverified() {
+		writeError(w, http.StatusForbidden, "OIDC_EMAIL_UNVERIFIED", "the identity provider reports this email address as not verified")
+		return
+	}
 
 	user, err := h.findOrCreateOIDCUser(ctx, info, s.Auth.OIDCAdminGroup)
 	if err != nil {
@@ -419,12 +447,13 @@ func (h *handlers) findOrCreateOIDCUser(ctx context.Context, info oidcUserInfo, 
 		return models.User{}, err
 	}
 
-	generatedPwd := "oidc-" + time.Now().UTC().Format("20060102150405")
+	// Single sign-on users never get to see this password. It only has to be
+	// impossible to guess, so local login cannot be used to take the account.
 	newUser := models.User{
 		Name:         info.Name,
 		Email:        info.Email,
 		Role:         role,
-		PasswordHash: store.HashPassword(generatedPwd),
+		PasswordHash: store.HashPassword(store.RandomPassword()),
 		Mailboxes:    mailboxIDs,
 		CreatedAt:    time.Now(),
 	}
