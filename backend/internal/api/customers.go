@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/helpdesk/backend/internal/email"
 	"github.com/helpdesk/backend/internal/models"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
@@ -456,18 +457,82 @@ type erasedCaseRef struct {
 	Subject string `json:"subject"`
 }
 
+// purgeMailFunc deletes mail from a mail server. Tests replace it.
+var purgeMailFunc = email.PurgeMessages
+
+// mailMessageIDs lists the Message-IDs of the given cases, once each.
+func mailMessageIDs(tickets []models.Ticket) []string {
+	var ids []string
+	seen := map[string]bool{}
+	for _, t := range tickets {
+		for _, m := range t.Messages {
+			if m.MessageID != "" && !seen[m.MessageID] {
+				seen[m.MessageID] = true
+				ids = append(ids, m.MessageID)
+			}
+		}
+	}
+	return ids
+}
+
+// purgeCustomerMail permanently deletes the mail of the given cases from the
+// IMAP inbox, Deleted and Sent folders of their mailboxes. It returns how many
+// messages were removed and the names of the mailboxes that could not be
+// reached because they have no IMAP settings (or no longer exist).
+//
+// Any failure aborts: the caller must not erase the cases first, because their
+// Message-IDs are the only way to find the mail again.
+func (h *handlers) purgeCustomerMail(ctx context.Context, tickets []models.Ticket) (int, []string, error) {
+	byMailbox := map[string][]models.Ticket{}
+	for _, t := range tickets {
+		byMailbox[t.MailboxID] = append(byMailbox[t.MailboxID], t)
+	}
+
+	purged := 0
+	skipped := []string{}
+	for mailboxID, group := range byMailbox {
+		ids := mailMessageIDs(group)
+		if len(ids) == 0 {
+			continue
+		}
+		var mb models.Mailbox
+		oid, err := bson.ObjectIDFromHex(mailboxID)
+		if err == nil {
+			err = h.db.Mailboxes().FindOne(ctx, bson.M{"_id": oid}).Decode(&mb)
+		}
+		if err != nil {
+			skipped = append(skipped, "(unknown mailbox)")
+			continue
+		}
+		if mb.Email.IMAPHost == "" {
+			skipped = append(skipped, mb.Name)
+			continue
+		}
+		n, err := purgeMailFunc(ctx, mb.Email, ids)
+		if err != nil {
+			return purged, skipped, fmt.Errorf("mailbox %q: %w", mb.Name, err)
+		}
+		purged += n
+	}
+	return purged, skipped, nil
+}
+
 type customerEraseResult struct {
-	Email       string          `json:"email"`
-	Mode        string          `json:"mode"`
-	DryRun      bool            `json:"dry_run"`
-	Cases       int             `json:"cases"`
-	Messages    int             `json:"messages"`
-	Attachments int             `json:"attachments"`
-	Deleted     int             `json:"deleted"`
-	Anonymized  int             `json:"anonymized"`
-	Failed      int             `json:"failed"`
-	NotErased   []erasedCaseRef `json:"not_erased"`
-	Note        string          `json:"note,omitempty"`
+	Email        string          `json:"email"`
+	Mode         string          `json:"mode"`
+	DryRun       bool            `json:"dry_run"`
+	Cases        int             `json:"cases"`
+	Messages     int             `json:"messages"`
+	Attachments  int             `json:"attachments"`
+	Deleted      int             `json:"deleted"`
+	Anonymized   int             `json:"anonymized"`
+	Failed       int             `json:"failed"`
+	PurgeMail    bool            `json:"purge_mail"`
+	MailMessages int             `json:"mail_messages"`
+	MailPurged   int             `json:"mail_purged"`
+	MailSkipped  []string        `json:"mail_skipped"`
+	NotErased    []erasedCaseRef `json:"not_erased"`
+	Note         string          `json:"note,omitempty"`
 }
 
 // anonymizeCase empties a case but keeps its number, mailbox, status, priority
@@ -506,12 +571,17 @@ func (h *handlers) anonymizeCase(ctx context.Context, t models.Ticket, now time.
 // customerErase removes a customer's cases. Only cases the customer started are
 // erased; cases where they merely appear are reported, not touched.
 //
-//	POST /customers/erase  {"email": "...", "mode": "delete"|"anonymize", "dry_run": false}
+// With purge_mail, the emails are also permanently deleted from the mail
+// server before anything is erased here. If that fails, nothing is erased and
+// the call can be repeated.
+//
+//	POST /customers/erase  {"email": "...", "mode": "delete"|"anonymize", "purge_mail": false, "dry_run": false}
 func (h *handlers) customerErase(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Email  string `json:"email"`
-		Mode   string `json:"mode"`
-		DryRun bool   `json:"dry_run"`
+		Email     string `json:"email"`
+		Mode      string `json:"mode"`
+		PurgeMail bool   `json:"purge_mail"`
+		DryRun    bool   `json:"dry_run"`
 	}
 	if err := readJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "INVALID_JSON", err.Error())
@@ -536,7 +606,7 @@ func (h *handlers) customerErase(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), customerOpTimeout)
 	defer cancel()
 
-	result := customerEraseResult{Email: email, Mode: req.Mode, DryRun: req.DryRun, NotErased: []erasedCaseRef{}}
+	result := customerEraseResult{Email: email, Mode: req.Mode, DryRun: req.DryRun, PurgeMail: req.PurgeMail, MailSkipped: []string{}, NotErased: []erasedCaseRef{}}
 	var targets []models.Ticket
 	err := h.eachCustomerTicket(ctx, email, true, func(t models.Ticket, role string) error {
 		if role != roleRequester {
@@ -557,9 +627,22 @@ func (h *handlers) customerErase(w http.ResponseWriter, r *http.Request) {
 	if len(result.NotErased) > 0 {
 		result.Note = "Some cases only mention this address and were left alone. Review them by hand."
 	}
+	result.MailMessages = len(mailMessageIDs(targets))
 	if req.DryRun || len(targets) == 0 {
 		writeJSON(w, http.StatusOK, result)
 		return
+	}
+
+	// First, so that a failure leaves everything as it was.
+	if req.PurgeMail {
+		purged, skipped, err := h.purgeCustomerMail(ctx, targets)
+		if err != nil {
+			slog.Error("customer erase: mail purge failed", "error", err)
+			writeError(w, http.StatusBadGateway, "MAIL_PURGE_FAILED",
+				"nothing was erased, because the emails could not be deleted from the mail server: "+err.Error())
+			return
+		}
+		result.MailPurged, result.MailSkipped = purged, skipped
 	}
 
 	now := time.Now()
@@ -592,7 +675,10 @@ func (h *handlers) customerErase(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.deleteTicketAttachments(ctx, done)
-	go moveTicketEmails(h.db, done)
+	if !req.PurgeMail {
+		// Purged mail is already gone. Otherwise keep the old behavior.
+		go moveTicketEmails(h.db, done)
+	}
 
 	h.recordAudit(ctx, models.AuditEntry{
 		Action:       "customer_erase",
@@ -601,6 +687,7 @@ func (h *handlers) customerErase(w http.ResponseWriter, r *http.Request) {
 		Cases:        result.Cases,
 		Messages:     result.Messages,
 		Attachments:  result.Attachments,
+		MailPurged:   result.MailPurged,
 		SkippedCases: len(result.NotErased),
 		Failed:       result.Failed,
 	})

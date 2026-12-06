@@ -76,6 +76,10 @@ export interface CustomerErase {
   deleted: number
   anonymized: number
   failed: number
+  purge_mail: boolean
+  mail_messages: number
+  mail_purged: number
+  mail_skipped: string[]
   not_erased: Array<{ id: string; number: number; subject: string }>
   note?: string
 }
@@ -150,8 +154,8 @@ export const api = {
   },
   customers: {
     lookup: (email: string) => request<CustomerLookup>(`/customers?${new URLSearchParams({ email })}`),
-    erase: (email: string, mode: 'delete' | 'anonymize', dryRun = false) =>
-      request<CustomerErase>('/customers/erase', { method: 'POST', body: JSON.stringify({ email, mode, dry_run: dryRun }) }),
+    erase: (email: string, mode: 'delete' | 'anonymize', purgeMail: boolean, dryRun = false) =>
+      request<CustomerErase>('/customers/erase', { method: 'POST', body: JSON.stringify({ email, mode, purge_mail: purgeMail, dry_run: dryRun }) }),
     // The archive needs the auth header, so it is fetched and saved as a file.
     export: async (email: string, includePrivate: boolean) => {
       const headers: Record<string, string> = {}

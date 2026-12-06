@@ -96,6 +96,7 @@ type AuditEntry struct {
 	Cases        int       `bson:"cases" json:"cases"`
 	Messages     int       `bson:"messages" json:"messages"`
 	Attachments  int       `bson:"attachments" json:"attachments"`
+	MailPurged   int       `bson:"mail_purged,omitempty" json:"mail_purged,omitempty"`
 	SkippedCases int       `bson:"skipped_cases,omitempty" json:"skipped_cases,omitempty"`
 	Failed       int       `bson:"failed,omitempty" json:"failed,omitempty"`
 }

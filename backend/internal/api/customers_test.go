@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -369,4 +370,109 @@ func keys(m map[string][]byte) []string {
 		k = append(k, name)
 	}
 	return k
+}
+
+func TestMailMessageIDs(t *testing.T) {
+	got := mailMessageIDs([]models.Ticket{
+		{Messages: []models.Message{{MessageID: "<a@x>"}, {}, {MessageID: "<b@x>"}}},
+		{Messages: []models.Message{{MessageID: "<a@x>"}}},
+	})
+	if strings.Join(got, ",") != "<a@x>,<b@x>" {
+		t.Errorf("ids = %v", got)
+	}
+}
+
+// Needs a MongoDB, like TestCustomerDataFlow.
+func TestCustomerErasePurgesMail(t *testing.T) {
+	uri := os.Getenv("HELPDESK_TEST_MONGO")
+	if uri == "" {
+		t.Skip("HELPDESK_TEST_MONGO not set")
+	}
+	ctx := context.Background()
+	db, err := store.Connect(ctx, uri, "helpdesk_test_"+bson.NewObjectID().Hex())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Disconnect(ctx)
+	defer db.Attachments().Database().Drop(ctx)
+	h := &handlers{db: db}
+
+	const email = "alice@example.com"
+	now := time.Now()
+	mailbox := func(name, imapHost string) string {
+		res, err := db.Mailboxes().InsertOne(ctx, models.Mailbox{Name: name, Slug: name, Email: models.EmailSettings{IMAPHost: imapHost}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.InsertedID.(bson.ObjectID).Hex()
+	}
+	withIMAP, noIMAP := mailbox("support", "imap.example.com"), mailbox("legacy", "")
+	insert := func(number int, mailboxID, requester string, ids ...string) {
+		var msgs []models.Message
+		for _, id := range ids {
+			msgs = append(msgs, models.Message{MessageID: id, From: requester})
+		}
+		if _, err := db.Tickets().InsertOne(ctx, models.Ticket{Number: number, MailboxID: mailboxID,
+			Requester: models.Requester{Email: requester}, Messages: msgs, CreatedAt: now, UpdatedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert(1, withIMAP, email, "<a@x>", "<reply-a@x>")
+	insert(2, noIMAP, email, "<b@x>")
+	insert(3, withIMAP, "bob@example.com", "<bob@x>")
+
+	orig := purgeMailFunc
+	defer func() { purgeMailFunc = orig }()
+
+	erase := func(body map[string]any) (*httptest.ResponseRecorder, customerEraseResult) {
+		rec := httptest.NewRecorder()
+		h.customerErase(rec, adminRequest("POST", "/customers/erase", body))
+		var out customerEraseResult
+		json.Unmarshal(rec.Body.Bytes(), &out)
+		return rec, out
+	}
+	cases := func() int64 { n, _ := db.Tickets().CountDocuments(ctx, bson.M{}); return n }
+
+	// A dry run reports how many messages would be looked up, and touches nothing.
+	called := 0
+	purgeMailFunc = func(context.Context, models.EmailSettings, []string) (int, error) { called++; return 0, nil }
+	_, dry := erase(map[string]any{"email": email, "purge_mail": true, "dry_run": true})
+	if dry.MailMessages != 3 || called != 0 || cases() != 3 {
+		t.Fatalf("dry run = %+v, called %d, cases %d", dry, called, cases())
+	}
+
+	// When the mail server refuses, nothing is erased, so it can be retried.
+	purgeMailFunc = func(context.Context, models.EmailSettings, []string) (int, error) {
+		return 0, errors.New("imap select Sent: no such folder")
+	}
+	rec, _ := erase(map[string]any{"email": email, "purge_mail": true})
+	if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "MAIL_PURGE_FAILED") || !strings.Contains(rec.Body.String(), "support") {
+		t.Fatalf("failed purge: %d %s", rec.Code, rec.Body.String())
+	}
+	if cases() != 3 {
+		t.Fatalf("cases were erased although the purge failed: %d left", cases())
+	}
+
+	// Success: only the customer's own mail, in the mailbox that has IMAP.
+	var gotHost string
+	var gotIDs []string
+	purgeMailFunc = func(_ context.Context, cfg models.EmailSettings, ids []string) (int, error) {
+		gotHost, gotIDs = cfg.IMAPHost, ids
+		return len(ids) + 1, nil // a copy in the Sent folder too
+	}
+	rec, res := erase(map[string]any{"email": email, "purge_mail": true})
+	if rec.Code != 200 || res.Deleted != 2 || res.MailPurged != 3 || len(res.MailSkipped) != 1 || res.MailSkipped[0] != "legacy" {
+		t.Fatalf("purge: %d %s", rec.Code, rec.Body.String())
+	}
+	if gotHost != "imap.example.com" || strings.Join(gotIDs, ",") != "<a@x>,<reply-a@x>" {
+		t.Errorf("purged %v from %q", gotIDs, gotHost)
+	}
+	if cases() != 1 {
+		t.Errorf("%d cases left, want only Bob's", cases())
+	}
+
+	entries, _ := db.AuditLog().CountDocuments(ctx, bson.M{"action": "customer_erase", "mail_purged": 3})
+	if entries != 1 {
+		t.Errorf("audit entry missing the purge count")
+	}
 }

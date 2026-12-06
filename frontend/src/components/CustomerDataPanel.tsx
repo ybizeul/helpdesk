@@ -13,6 +13,7 @@ export function CustomerDataPanel() {
   const [eraseOpen, setEraseOpen] = useState(false)
   const [mode, setMode] = useState<'delete' | 'anonymize'>('delete')
   const [confirmEmail, setConfirmEmail] = useState('')
+  const [purgeMail, setPurgeMail] = useState(true)
 
   const fail = (title: string, e: unknown) => notifications.show({ title, message: e instanceof Error ? e.message : String(e), color: 'red' })
 
@@ -45,12 +46,15 @@ export function CustomerDataPanel() {
     if (!lookup) return
     setBusy(true)
     try {
-      const r = await api.customers.erase(lookup.email, mode)
-      const done = r.mode === 'delete' ? `${r.deleted} case(s) deleted` : `${r.anonymized} case(s) anonymized`
+      const r = await api.customers.erase(lookup.email, mode, purgeMail)
+      let done = r.mode === 'delete' ? `${r.deleted} case(s) deleted` : `${r.anonymized} case(s) anonymized`
+      if (r.purge_mail) done += `, ${r.mail_purged} email(s) deleted from the mail server`
+      const skipped = r.mail_skipped.length > 0 ? ` No IMAP settings, so mail was not purged for: ${r.mail_skipped.join(', ')}.` : ''
       notifications.show({
         title: 'Erasure complete',
-        message: r.failed > 0 ? `${done}, ${r.failed} failed. Run it again.` : done,
-        color: r.failed > 0 ? 'orange' : 'green',
+        message: r.failed > 0 ? `${done}, ${r.failed} failed. Run it again.${skipped}` : `${done}.${skipped}`,
+        color: r.failed > 0 || skipped ? 'orange' : 'green',
+        autoClose: skipped ? false : 5000,
       })
       setEraseOpen(false)
       setConfirmEmail('')
@@ -153,8 +157,14 @@ export function CustomerDataPanel() {
               ? 'The cases disappear completely.'
               : 'Each case keeps its number, status and dates for statistics, with no subject, name, address or content.'}
           </Text>
+          <Checkbox
+            label="Also permanently delete the emails from the mail server"
+            description="Removes them from the inbox, the Deleted folder and the Sent folder of the mailbox. If the mail server cannot be reached, nothing is erased and you can try again. Without it, source emails are only moved to the Deleted folder."
+            checked={purgeMail}
+            onChange={(e) => setPurgeMail(e.currentTarget.checked)}
+          />
           <Alert color="yellow" variant="light">
-            Not covered: the mail server (source emails are moved to the Deleted folder, and copies in the Sent folder stay), backups, and files in Hupload. Remove those separately.
+            Not covered: backups, and files in Hupload. Remove those separately.
           </Alert>
           <TextInput
             label="Type the email address to confirm"

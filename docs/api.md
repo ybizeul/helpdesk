@@ -234,9 +234,9 @@ All of these are **admin** only. They find a customer by email address, in the r
 | --- | --- |
 | `GET /customers?email=alice@example.com` | The cases held about the address. Returns `requester` and `participant` totals (`cases`, `messages`, `attachments`), and `cases`: for each, `id`, `number`, `subject`, `status`, `role` (`requester` or `participant`), `messages`, `private_notes`, `attachments`. `400 INVALID_EMAIL` for an address that does not parse. |
 | `GET /customers/export?email=alice@example.com` | A ZIP archive: `index.json`, and for each case a folder `cases/<number>/` with `case.json`, `emails/*.eml` (the original emails) and `attachments/*`. For a case the customer started, all messages; for a case that only mentions them, only the messages that name the address. Private notes are included, unless you add `include_private=false`. |
-| `POST /customers/erase` | Erase the cases the customer started. Body: `email`, `mode` (`delete`, the default, or `anonymize`) and `dry_run` (`true` to count only). Returns `cases`, `messages`, `attachments`, `deleted`, `anonymized`, `failed`, and `not_erased`, the cases that only mention the address and were left alone. |
+| `POST /customers/erase` | Erase the cases the customer started. Body: `email`, `mode` (`delete`, the default, or `anonymize`), `purge_mail` (`true` to also delete the emails from the IMAP inbox, Deleted and Sent folders, before anything else; `false`, the default, only moves them to the Deleted folder) and `dry_run` (`true` to count only). Returns `cases`, `messages`, `attachments`, `deleted`, `anonymized`, `failed`, `mail_messages`, `mail_purged`, `mail_skipped` (mailboxes without IMAP settings) and `not_erased`, the cases that only mention the address and were left alone. With `purge_mail`, `502 MAIL_PURGE_FAILED` means the mail server could not be cleaned and nothing was erased: repeat the call once fixed. |
 
-Every export and every erasure adds an entry to the [`audit_log`](./data-model#audit-log).
+`mail_purged` is the number of messages removed, which can be higher than the number of emails received, since replies are also deleted from the Sent folder. Every export and every erasure adds an entry to the [`audit_log`](./data-model#audit-log).
 
 ## Maintenance
 

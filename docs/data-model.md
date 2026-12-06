@@ -144,6 +144,7 @@ One document each time an admin [exports or erases a customer's data](./guide/cu
 | `mode` | For an erasure, `delete` or `anonymize`. |
 | `subject_hash` | SHA-256 of the lower-case email address. Lets you show that a request was handled, by hashing the address again. |
 | `cases`, `messages`, `attachments` | How many were exported or erased. |
+| `mail_purged` | Emails deleted from the mail server, when the erasure asked for it. |
 | `skipped_cases` | Cases that only mention the address and were not erased. |
 | `failed` | Cases that could not be anonymized. |
 

@@ -41,17 +41,21 @@ cases/1042/attachments/...      the files
 | **Delete cases** | Nothing. The case is gone. Its number is not reused. |
 | **Keep empty cases** (`anonymize`) | The case number, mailbox, status, priority and dates, and for each message its date and whether it was private. The subject, name, address, bodies, original emails, attachments and thread identifiers are removed. The case is closed and marked erased. Use it to keep your statistics. |
 
-In both modes the attachment files are deleted from the database, and the source emails are moved to the mailbox's **Deleted folder**, when you set one.
+In both modes the attachment files are deleted from the database. What happens to the emails on the mail server depends on **Also permanently delete the emails from the mail server**, which is ticked by default:
+
+- **Ticked:** Helpdesk connects to the mailbox and deletes the emails of the erased cases for good, in the inbox folder, in the **Deleted folder** and in the **Sent folder**. It looks each message up by its `Message-ID` and expunges only those. This happens first: if the mail server cannot be reached, or a folder from the mailbox settings does not exist, **nothing is erased** and you get an error that says why, so you can fix it and run the erasure again. A mailbox without IMAP settings has nothing to purge, and is named in the result.
+- **Unticked:** the source emails are only moved to the **Deleted folder**, when you set one.
 
 Cases that only **mention** the address are never erased: they belong to other people. They are listed so you can open them and decide by hand.
 
-You can see what an erasure would do first: in the API, send `"dry_run": true`.
+You can see what an erasure would do first: in the API, send `"dry_run": true`. The result includes `mail_messages`, how many emails would be looked up on the mail server.
 
 ### What erasing does not reach {#what-erasing-does-not-reach}
 
 Helpdesk can only act on its own database. For a complete erasure, also:
 
-- **Empty the Deleted folder and clean the Sent folder** of the mailbox on your mail server. Helpdesk moves the source emails to the Deleted folder but does not purge them, and copies of your replies in the Sent folder are not touched.
+- **Check the mail server if you left the purge unticked.** Then the source emails are in the Deleted folder, and your replies are still in the Sent folder.
+- **Mail that was never imported.** Only messages of the erased cases are purged. Older read mail that Helpdesk skipped (see [what is read](./email-to-case#what-is-read)) is not found. Gmail, and other servers that keep a message in "All mail" or a trash after it is deleted from a folder, may still hold a copy: empty those too.
 - **Delete the customer's files in [Hupload](./hupload)**, if you use it. Helpdesk only stores the address of each share.
 - **Let backups expire.** See [Backups](./backups). Older backups still hold the data.
 - **Check free text.** Tags and a customer's name inside someone else's message are not searched for.
