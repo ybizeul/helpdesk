@@ -103,6 +103,13 @@ export const api = {
   email: {
     reparse: () => request<any>('/email/reparse', { method: 'POST' }),
   },
+  attachments: {
+    cleanup: (dryRun: boolean) =>
+      request<{ orphans: number; bytes: number; deleted: number; dry_run: boolean }>(
+        `/attachments/cleanup${dryRun ? '?dry_run=true' : ''}`,
+        { method: 'POST' },
+      ),
+  },
   stats: () => request<any>('/stats'),
   login: (email: string, password: string) => request<any>('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
   oidc: {

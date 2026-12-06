@@ -209,6 +209,55 @@ func (h *handlers) deleteAttachmentDocs(ctx context.Context, ids []bson.ObjectID
 	}
 }
 
+// ticketAttachmentFilter matches every document in the attachments collection
+// that belongs to the given tickets: those stamped with a ticket id, and those
+// still referenced by a message (a merged case keeps the id of its old ticket
+// on the files it brought along). It returns false when there is nothing to match.
+func ticketAttachmentFilter(tickets []models.Ticket) (bson.M, bool) {
+	var ticketIDs []string
+	var attachmentIDs []bson.ObjectID
+	for _, t := range tickets {
+		if t.ID != "" {
+			ticketIDs = append(ticketIDs, t.ID)
+		}
+		for _, m := range t.Messages {
+			for _, att := range m.Attachments {
+				if att.AttachmentID == "" {
+					continue
+				}
+				if aid, err := bson.ObjectIDFromHex(att.AttachmentID); err == nil {
+					attachmentIDs = append(attachmentIDs, aid)
+				}
+			}
+		}
+	}
+
+	var clauses bson.A
+	if len(ticketIDs) > 0 {
+		clauses = append(clauses, bson.M{"ticket_id": bson.M{"$in": ticketIDs}})
+	}
+	if len(attachmentIDs) > 0 {
+		clauses = append(clauses, bson.M{"_id": bson.M{"$in": attachmentIDs}})
+	}
+	if len(clauses) == 0 {
+		return nil, false
+	}
+	return bson.M{"$or": clauses}, true
+}
+
+// deleteTicketAttachments removes the stored files of tickets that have just
+// been deleted. It is best-effort: the cases are already gone, so a failure is
+// logged and not returned.
+func (h *handlers) deleteTicketAttachments(ctx context.Context, tickets []models.Ticket) {
+	filter, ok := ticketAttachmentFilter(tickets)
+	if !ok {
+		return
+	}
+	if _, err := h.db.Attachments().DeleteMany(ctx, filter); err != nil {
+		slog.Warn("failed to delete attachment docs of deleted tickets", "tickets", len(tickets), "error", err)
+	}
+}
+
 func outgoingFromUploads(uploads []replyUpload) []email.OutgoingAttachment {
 	out := make([]email.OutgoingAttachment, 0, len(uploads))
 	for _, up := range uploads {

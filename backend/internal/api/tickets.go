@@ -490,6 +490,8 @@ func (h *handlers) deleteTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.deleteTicketAttachments(ctx, []models.Ticket{ticket})
+
 	// Move emails to deleted mailbox in background
 	go moveTicketEmails(h.db, []models.Ticket{ticket})
 
@@ -1536,6 +1538,19 @@ func (h *handlers) mergeTickets(w http.ResponseWriter, r *http.Request) {
 	}
 	h.db.Tickets().DeleteMany(ctx, bson.M{"_id": bson.M{"$in": deleteOIDs}})
 
+	// The merged messages keep pointing at their files. Hand those files to the
+	// surviving case, so deleting it later removes them too.
+	var mergedIDs []string
+	for _, oid := range deleteOIDs {
+		mergedIDs = append(mergedIDs, oid.Hex())
+	}
+	if _, err := h.db.Attachments().UpdateMany(ctx,
+		bson.M{"ticket_id": bson.M{"$in": mergedIDs}},
+		bson.M{"$set": bson.M{"ticket_id": survivingTicket.ID}},
+	); err != nil {
+		slog.Warn("failed to move attachment docs to merged ticket", "ticket", survivingTicket.ID, "error", err)
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{"merged_into": survivingTicket.ID, "ticket_number": survivingTicket.Number})
 }
 
@@ -1594,6 +1609,8 @@ func (h *handlers) bulkTicketAction(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "DB_ERROR", err.Error())
 			return
 		}
+
+		h.deleteTicketAttachments(ctx, ticketsToDelete)
 
 		// Move emails to deleted mailbox in background
 		if len(ticketsToDelete) > 0 {

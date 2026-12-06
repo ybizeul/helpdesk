@@ -278,6 +278,32 @@ export function SettingsPage({ onSiteNameChange, mailboxes: propMailboxes = [], 
                 >
                   Re-parse all emails
                 </Button>
+                <Text size="sm" c="dimmed">Finds files that no message refers to any more, such as the attachments of cases deleted before they were removed with their case, and deletes them. It counts them first and asks before deleting. Files from the last hour are left alone.</Text>
+                <Button
+                  variant="light"
+                  color="red"
+                  onClick={async () => {
+                    setToolResponse(null)
+                    try {
+                      const preview = await api.attachments.cleanup(true)
+                      setToolResponse(JSON.stringify(preview, null, 2))
+                      if (preview.orphans === 0) {
+                        notifications.show({ title: 'Nothing to clean up', message: 'No orphaned attachment files were found', color: 'green' })
+                        return
+                      }
+                      const mb = (preview.bytes / (1024 * 1024)).toFixed(1)
+                      if (!window.confirm(`Permanently delete ${preview.orphans} orphaned attachment file(s), ${mb} MB? This cannot be undone.`)) return
+                      const result = await api.attachments.cleanup(false)
+                      setToolResponse(JSON.stringify(result, null, 2))
+                      notifications.show({ title: 'Cleanup complete', message: `${result.deleted} orphaned file(s) deleted`, color: 'green' })
+                    } catch (e: any) {
+                      setToolResponse(e.message)
+                      notifications.show({ title: 'Cleanup failed', message: e.message, color: 'red' })
+                    }
+                  }}
+                >
+                  Delete orphaned attachments
+                </Button>
                 {toolResponse !== null && (
                   <Code block style={{ maxHeight: 300, overflow: 'auto' }}>{toolResponse}</Code>
                 )}

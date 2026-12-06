@@ -232,5 +232,6 @@ The `email` object has `imap_host`, `imap_port`, `imap_tls`, `imap_user`, `imap_
 | --- | --- |
 | `GET /email/status` | Always `{"status": "not_configured"}`. Kept for old clients. |
 | `POST /email/reparse` | **Admin.** Re-read the stored original emails of all cases and rebuild their text, HTML and attachments. Returns `{"updated": 3}`, the number of cases changed. |
+| `POST /attachments/cleanup` | **Admin.** Delete the files in the `attachments` collection that no message refers to, such as the files left by cases deleted in older versions. Files less than an hour old are skipped. With `?dry_run=true` nothing is deleted. Returns `{"orphans": 4, "bytes": 81920, "deleted": 4, "dry_run": false}`. |
 
 The two health routes, `/livez` and `/readyz`, are not part of the API in the single binary. See [Health checks](./guide/deployment#health).
