@@ -108,6 +108,8 @@ Without `q`, cases are sorted by status (`unassigned`, `active`, `waiting`, `clo
 { "body": "Plain text version", "html": "<p>HTML version</p>" }
 ```
 
+To attach files, send `multipart/form-data` instead: the JSON above in a `message` field, and each file in a repeated `files` field. Limits: 10 files, 10 MB each, 20 MB in total (`413 ATTACHMENT_TOO_LARGE` or `ATTACHMENTS_TOO_LARGE`, or `400 TOO_MANY_ATTACHMENTS`). The files are stored in the `attachments` collection and listed in the message's `attachments`, and the email is sent as `multipart/mixed`. An `attachments` list in the JSON itself is ignored.
+
 The message is added to the case, the status becomes `waiting`, and the caller becomes the owner. If the mailbox has an SMTP host, the email is sent at once. Returns `201` with the message. A refusal from the SMTP server does not fail the call: the message is kept, and its `send_error` field holds the reason. Use `retry-send` with `{"message_index": 3}` to try again. It returns `{"status":"sent"}`, or `502 SEND_FAILED`.
 
 ### Notes, status, owner

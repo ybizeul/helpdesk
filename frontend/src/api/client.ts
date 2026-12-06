@@ -7,7 +7,8 @@ export function setAuthToken(token: string | null) {
 }
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  // For FormData the browser sets the multipart Content-Type (with its boundary).
+  const headers: Record<string, string> = options?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }
   if (authToken) headers['Authorization'] = `Bearer ${authToken}`
   const res = await fetch(`${API_BASE}${path}`, {
     headers,
@@ -54,7 +55,13 @@ export const api = {
     delete: (id: string) => request<void>(`/tickets/${id}`, { method: 'DELETE' }),
     bulk: (ids: string[], action: string, extra?: Record<string, string>) => request<any>('/tickets/bulk', { method: 'POST', body: JSON.stringify({ ids, action, ...extra }) }),
     merge: (ids: string[]) => request<any>('/tickets/merge', { method: 'POST', body: JSON.stringify({ ids }) }),
-    reply: (id: string, msg: any) => request<any>(`/tickets/${id}/reply`, { method: 'POST', body: JSON.stringify(msg) }),
+    reply: (id: string, msg: any, files?: File[]) => {
+      if (!files?.length) return request<any>(`/tickets/${id}/reply`, { method: 'POST', body: JSON.stringify(msg) })
+      const form = new FormData()
+      form.append('message', JSON.stringify(msg))
+      for (const file of files) form.append('files', file, file.name)
+      return request<any>(`/tickets/${id}/reply`, { method: 'POST', body: form })
+    },
     createHuploadShare: (id: string) => request<{ share: string; share_url: string; reused: boolean }>(`/tickets/${id}/hupload/share`, { method: 'POST' }),
     listHuploadItems: (id: string) => request<{ share: string; share_url: string; items: Array<{ filename: string; size: number; uploaded_at: string; download_url: string }> }>(`/tickets/${id}/hupload/items`),
     note: (id: string, msg: { body: string; html: string }) => request<void>(`/tickets/${id}/note`, { method: 'POST', body: JSON.stringify(msg) }),

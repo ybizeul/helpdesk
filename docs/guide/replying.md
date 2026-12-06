@@ -12,8 +12,20 @@ The toolbar offers bold, italic, underline, strikethrough, bulleted and numbered
 
 **Pasting an image** into the editor inserts it in the message. Large images are scaled down to at most 900 pixels on their longest side, and they travel with the email as inline images, so the customer sees them in the message itself.
 
-::: info No file attachments
-You cannot attach files to a reply. Images can be pasted in, and for files the customer needs to send you, use [Hupload](./hupload).
+### Attaching files
+
+Other files, such as a PDF or a spreadsheet, go along with the reply as real email attachments. Add them in any of these ways:
+
+- **Paste** a file you copied in your file manager.
+- **Drag and drop** files onto the editor.
+- Press the **paperclip** button in the toolbar and pick files.
+
+Attached files are listed under the editor, and the **×** on a file removes it. A reply can have up to 10 files, with at most 10 MB per file and 20 MB in total. A file over a limit is skipped, with a message saying why. If sending fails, the text and the files stay in the editor so you can try again.
+
+The files are saved with the message, so you can download them from the case later, and **Retry sending** and **Re-send** include them. Images that you paste or drop still go into the message itself.
+
+::: info Private notes have no attachments
+A [private note](#private-notes) cannot have files. For files the customer needs to send you, use [Hupload](./hupload).
 :::
 
 ## Sending a reply
