@@ -18,6 +18,7 @@ Helpdesk does a focused job, and it has edges. This page lists the ones that mos
 - **A mailbox with cases cannot be deleted.** Delete or merge its cases first.
 - **Deleting is permanent.** Deleted cases and messages cannot be restored from Helpdesk. The source email goes to the **Deleted folder** of the mailbox, when you set one.
 - **Merging cannot be undone.**
+- **Erasing a customer does not reach Hupload or backups,** and reaches the mail server only for messages of the erased cases. See [Customer data](./customer-data#what-erasing-does-not-reach).
 - **Search is a phrase search of whole words.** At most 50 cases come back. See [Searching](./search).
 - **One owner per case.** There is no SLA timer or automatic assignment.
 

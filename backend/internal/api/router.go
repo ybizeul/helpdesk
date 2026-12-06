@@ -56,6 +56,11 @@ func NewRouter(db *store.DB) http.Handler {
 	mux.HandleFunc("GET /api/v1/email/status", h.emailStatus)
 	mux.HandleFunc("POST /api/v1/email/reparse", h.reparseEmails)
 
+	// Customer data (export and erase)
+	mux.HandleFunc("GET /api/v1/customers", h.customerLookup)
+	mux.HandleFunc("GET /api/v1/customers/export", h.customerExport)
+	mux.HandleFunc("POST /api/v1/customers/erase", h.customerErase)
+
 	// Maintenance
 	mux.HandleFunc("POST /api/v1/attachments/cleanup", h.cleanupAttachments)
 

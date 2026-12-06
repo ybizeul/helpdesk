@@ -1,6 +1,6 @@
 # Data model
 
-Helpdesk stores everything in one MongoDB database (`helpdesk` by default, see `MONGO_DB`). There are seven collections. Dates are stored as BSON dates, and ids as `ObjectId` in `_id`, shown as hex strings in the API.
+Helpdesk stores everything in one MongoDB database (`helpdesk` by default, see `MONGO_DB`). There are eight collections. Dates are stored as BSON dates, and ids as `ObjectId` in `_id`, shown as hex strings in the API.
 
 | Collection | One document per |
 | --- | --- |
@@ -11,6 +11,7 @@ Helpdesk stores everything in one MongoDB database (`helpdesk` by default, see `
 | [`mailboxes`](#mailboxes) | Mailbox. |
 | [`settings`](#settings) | Nothing: there is a single document, `_id: "global"`. |
 | [`counters`](#counters) | Sequence. There is one, `ticket_number`. |
+| [`audit_log`](#audit-log) | Export or erasure of a customer's data. |
 
 The code calls a case a *ticket*, and a regular user an *agent*. The web app calls them *case* and *User*.
 
@@ -32,6 +33,7 @@ The code calls a case a *ticket*, and a regular user an *agent*. The web app cal
 | `email_thread_id` | string | `Message-ID` of the email that opened the case. |
 | `thread_topic`, `thread_index` | string | Outlook threading headers. |
 | `hupload_share`, `hupload_url` | string | The case's upload share. See [Hupload](./guide/hupload). |
+| `erased_at` | date | Set when the customer's data was erased but the case was kept. See [Customer data](./guide/customer-data). |
 | `created_at`, `updated_at` | date | |
 
 Each entry of `messages`:
@@ -129,6 +131,22 @@ A single document, `_id: "global"`.
 ## counters
 
 `{ _id: "ticket_number", seq: 1042 }`. The last number given out. It is created with `seq: 999`, so the first case is `#1000`, and each new case increments it atomically. Numbers are never reused, so deleting or merging cases leaves gaps.
+
+## audit_log
+
+One document each time an admin [exports or erases a customer's data](./guide/customer-data). It holds no content and no email address.
+
+| Field | Notes |
+| --- | --- |
+| `at` | When it happened. Indexed. |
+| `actor_id`, `actor_name` | The admin who did it. |
+| `action` | `customer_export` or `customer_erase`. |
+| `mode` | For an erasure, `delete` or `anonymize`. |
+| `subject_hash` | SHA-256 of the lower-case email address. Lets you show that a request was handled, by hashing the address again. |
+| `cases`, `messages`, `attachments` | How many were exported or erased. |
+| `mail_purged` | Emails deleted from the mail server, when the erasure asked for it. |
+| `skipped_cases` | Cases that only mention the address and were not erased. |
+| `failed` | Cases that could not be anonymized. |
 
 ## Changes at start-up
 
