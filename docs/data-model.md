@@ -1,105 +1,140 @@
-# Data Model
+# Data model
 
-MongoDB collections and their document schemas.
+Helpdesk stores everything in one MongoDB database (`helpdesk` by default, see `MONGO_DB`). There are seven collections. Dates are stored as BSON dates, and ids as `ObjectId` in `_id`, shown as hex strings in the API.
 
-## Collections
+| Collection | One document per |
+| --- | --- |
+| [`tickets`](#tickets) | Case, with all its messages inside. |
+| [`attachments`](#attachments) | File attached to a received message. |
+| [`users`](#users) | Account. |
+| [`passkeys`](#passkeys) | Registered passkey. |
+| [`mailboxes`](#mailboxes) | Mailbox. |
+| [`settings`](#settings) | Nothing: there is a single document, `_id: "global"`. |
+| [`counters`](#counters) | Sequence. There is one, `ticket_number`. |
 
-### `tickets`
+The code calls a case a *ticket*, and a regular user an *agent*. The web app calls them *case* and *User*.
 
-```json
-{
-  "_id": "ObjectId",
-  "subject": "string",
-  "status": "open | pending | resolved | closed",
-  "priority": "low | normal | high | urgent",
-  "assignee_id": "ObjectId | null",
-  "requester": {
-    "name": "string",
-    "email": "string"
-  },
-  "messages": [
-    {
-      "from": "string",
-      "body": "string",
-      "html": "string | null",
-      "attachments": ["ObjectId"],
-      "created_at": "datetime"
-    }
-  ],
-  "tags": ["string"],
-  "email_thread_id": "string",
-  "created_at": "datetime",
-  "updated_at": "datetime"
-}
-```
+## tickets
 
-### `users`
+| Field | Type | Notes |
+| --- | --- | --- |
+| `number` | int | The number people see, `#1042`. Unique. From the `ticket_number` counter, starting at 1000. |
+| `mailbox_id` | string | Id of the mailbox. |
+| `subject` | string | |
+| `status` | string | `unassigned`, `active`, `waiting`, `closed` or `parked`. |
+| `priority` | string | `low`, `normal`, `high` or `urgent`. Cases created from email get `normal`. |
+| `requester` | object | `name` and `email`. |
+| `owner_id` | string | Id of the user who owns the case. Missing when nobody does. |
+| `assignee_id` | string | Older field, still stored and filterable. The web app does not use it. |
+| `unread` | bool | |
+| `tags` | array of string | Searchable. The web app has no tag editor. |
+| `messages` | array | See below. |
+| `email_thread_id` | string | `Message-ID` of the email that opened the case. |
+| `thread_topic`, `thread_index` | string | Outlook threading headers. |
+| `hupload_share`, `hupload_url` | string | The case's upload share. See [Hupload](./guide/hupload). |
+| `created_at`, `updated_at` | date | |
 
-```json
-{
-  "_id": "ObjectId",
-  "name": "string",
-  "email": "string",
-  "role": "admin | agent",
-  "created_at": "datetime"
-}
-```
+Each entry of `messages`:
 
-### `attachments`
+| Field | Type | Notes |
+| --- | --- | --- |
+| `message_id` | string | The `Message-ID` header. For a reply, the id Helpdesk generated. Used to avoid importing a message twice. |
+| `from` | string | Sender. For a private note, the id of the user who wrote it. |
+| `to`, `cc` | array of string | |
+| `subject` | string | |
+| `body`, `html` | string | Plain-text and HTML versions. |
+| `raw_email` | binary | The complete original email, kept so that messages can be parsed again. Not sent by the API. |
+| `attachments` | array | `attachment_id` (id in the `attachments` collection), `filename`, `content_type` and `size`. |
+| `private` | bool | `true` for a private note. |
+| `send_error` | string | The error of a reply that could not be sent. |
+| `created_at` | date | When the email was sent, or when the reply was written. |
 
-```json
-{
-  "_id": "ObjectId",
-  "ticket_id": "ObjectId",
-  "filename": "string",
-  "content_type": "string",
-  "size": "int",
-  "storage_path": "string",
-  "created_at": "datetime"
-}
-```
+### Indexes
 
-### `settings`
+| Fields | Kind |
+| --- | --- |
+| `number` | Unique, sparse. |
+| `status`, `updated_at` (descending) | |
+| `assignee_id`, `email_thread_id`, `requester.email`, `mailbox_id` | One index each. |
+| `subject`, `requester.name`, `requester.email`, `tags`, `messages.body` | Text index `tickets_text`, no language (so no stemming), with weights 10, 5, 8, 4 and 1. This is what [word search](./guide/search) uses. |
 
-```json
-{
-  "_id": "string",
-  "email": {
-    "imap_host": "string",
-    "imap_port": "int",
-    "imap_tls": "bool",
-    "imap_user": "string",
-    "imap_password": "string",
-    "smtp_host": "string",
-    "smtp_port": "int",
-    "smtp_tls": "bool",
-    "smtp_user": "string",
-    "smtp_password": "string",
-    "poll_interval_seconds": "int"
-  },
-  "llm": {
-    "endpoint": "string",
-    "api_key": "string",
-    "model": "string",
-    "enabled": "bool"
-  },
-  "auth": {
-    "oidc_issuer": "string | null",
-    "oidc_client_id": "string | null",
-    "oidc_client_secret": "string | null",
-    "group_role_mappings": "object | null"
-  },
-  "updated_at": "datetime"
-}
-```
+The text index is built at start-up on a best-effort basis. If it cannot be built, Helpdesk logs the error and keeps running without word search.
 
-## Indexes
+## attachments
 
-| Collection   | Index                        | Purpose                   |
-|-------------|------------------------------|---------------------------|
-| tickets     | `{ status: 1, updated_at: -1 }` | Filter & sort by status  |
-| tickets     | `{ assignee_id: 1 }`         | Agent workload queries    |
-| tickets     | `{ email_thread_id: 1 }`     | Email thread lookup       |
-| tickets     | `{ "requester.email": 1 }`   | Requester history         |
-| users       | `{ email: 1 }` (unique)      | Login / lookup            |
-| attachments | `{ ticket_id: 1 }`           | Fetch ticket attachments  |
+| Field | Notes |
+| --- | --- |
+| `ticket_id`, `message_id` | The case, and the `Message-ID` of the message. |
+| `filename`, `content_type`, `size` | |
+| `data` | The file, as binary. |
+| `created_at` | |
+
+Index on `ticket_id`.
+
+Deleting a case does not remove its attachment documents.
+
+## users
+
+| Field | Notes |
+| --- | --- |
+| `name`, `email` | `email` is unique and is the sign-in name. |
+| `role` | `admin` or `agent`. |
+| `password_hash` | Argon2id. Never returned by the API. |
+| `mailboxes` | Array of mailbox ids a user with the `agent` role can see. Admins see all. |
+| `avatar` | A small image as a data URL, under 100 KB. |
+| `locale` | Date and time locale, such as `fr-FR`. |
+| `pushover_key` | The user's Pushover key. |
+| `email_notify_new_cases`, `email_notify_reply_to_my_cases`, `email_notify_any_email` | Email alerts. |
+| `created_at` | |
+
+## passkeys
+
+| Field | Notes |
+| --- | --- |
+| `user_id` | The owner. |
+| `name` | The label chosen at registration. |
+| `credential_id` | Unique. |
+| `public_key`, `attestation_type`, `transports`, `aaguid` | WebAuthn registration data. |
+| `backup_eligible`, `backup_state`, `sign_count`, `clone_warning` | WebAuthn state, updated at each sign-in. |
+| `created_at` | |
+
+Index on `user_id`. Private keys never reach Helpdesk.
+
+## mailboxes
+
+| Field | Notes |
+| --- | --- |
+| `name`, `slug` | `slug` is unique. |
+| `enabled` | When `false`, the mailbox is not polled. |
+| `email` | Connection settings: IMAP, SMTP, folders, poll interval. See the [API](./api#mailboxes) for the fields. Passwords are stored as typed. |
+| `signature` | HTML. |
+| `oidc_group` | Group name that grants access. |
+| `last_fetched_at` | When mail was last fetched successfully. |
+| `created_at`, `updated_at` | |
+
+## settings
+
+A single document, `_id: "global"`.
+
+| Field | Notes |
+| --- | --- |
+| `site_name`, `website_url` | General settings. |
+| `pushover_app_token` | |
+| `hupload` | `website_url`, `api_key`, `share_message`. |
+| `auth` | `oidc_enabled`, `disable_local_login`, `oidc_issuer`, `oidc_client_id`, `oidc_client_secret`, `oidc_admin_group`. |
+| `llm` | Reserved. Not used by the web app. |
+| `ticket_utf8_sanitized_at` | Set once the start-up text repair has finished. |
+| `updated_at` | |
+
+## counters
+
+`{ _id: "ticket_number", seq: 1042 }`. The last number given out. It is created with `seq: 999`, so the first case is `#1000`, and each new case increments it atomically. Numbers are never reused, so deleting or merging cases leaves gaps.
+
+## Changes at start-up
+
+Helpdesk adjusts old data when it starts. See [Architecture](./architecture#startup).
+
+- `open` becomes `active` for old cases.
+- Instances from before mailboxes existed get a **Default** mailbox, holding the old email settings, and every case and user is attached to it.
+- Cases without a number get one, in order of creation.
+- Messages with a stored original email are parsed again, to repair text and attachments.

@@ -64,4 +64,8 @@ echo "[screenshots] capturing screenshots as admin"
 cd "${ROOT_DIR}/frontend"
 BASE_URL="${BASE_URL}" SCREENSHOT_EMAIL="mock-admin@tynsoe.org" SCREENSHOT_PASSWORD="Mock1234!" npm run screenshots
 
+echo "[screenshots] copying screenshots to the documentation site"
+mkdir -p "${ROOT_DIR}/docs/screenshots"
+cp "${ROOT_DIR}/frontend/screenshots/"*.png "${ROOT_DIR}/docs/screenshots/"
+
 echo "[screenshots] done"

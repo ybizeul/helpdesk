@@ -1,96 +1,234 @@
-# API Design
+# API reference
 
-Base path: `/api/v1`
+The web app is a client of the REST API, and anything it does, a script can do. All routes live under `/api/v1`, speak JSON, and are served by the same process and port as the web app.
 
-## Conventions
-
-- JSON request/response bodies.
-- Standard HTTP status codes (200, 201, 400, 404, 500).
-- Pagination via `?page=1&limit=25` query params.
-- Authentication: Internal user database or OIDC.
+::: info Not a stable public API
+The API is built for the web app and changes with it. Check this page against the version you run, and prefer pinning a [release tag](./guide/installation#choosing-a-version) if you script against it.
+:::
 
 ## Authentication
 
-On initial startup, a default `admin` user is created with a password clearly
-indicated in startup logs, password is never showed again, but can be reset if
-server sees `INIT_PASSWORD`environment variable defined.
+Sign in to get a token, then send it with each request:
 
-If logged in as admin, or part of the administrator role, you can configure
-authentication settings in Web UI. There is an area to CRUD local users, and
-an area to configure OIDC and map groups to roles.
+```sh
+TOKEN=$(curl -s https://helpdesk.example.com/api/v1/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"admin@localhost","password":"change-me"}' | jq -r .token)
 
-## Endpoints
+curl -s https://helpdesk.example.com/api/v1/tickets \
+  -H "Authorization: Bearer $TOKEN"
+```
 
-### Tickets
+- The token is a JWT signed with `HS256` and `JWT_SECRET`, valid for **24 hours**. It carries the user's id (`sub`), name, and role.
+- Only these routes work without a token: `POST /auth/login`, `GET /auth/oidc/status`, `GET /auth/oidc/start`, `GET /auth/oidc/callback`, the two `passkeys/login` routes, and `GET /settings/general/public`.
+- Attachment downloads also accept the token in a `?token=` query parameter, so that a link or an `<img>` can use it.
+- A missing, bad or expired token gives `401 UNAUTHORIZED`.
 
-| Method | Path                   | Description               |
-|--------|------------------------|---------------------------|
-| GET    | /tickets               | List tickets (filterable; `q` for search) |
-| POST   | /tickets               | Create a ticket           |
-| GET    | /tickets/:id           | Get ticket by ID          |
-| PUT    | /tickets/:id           | Update ticket             |
-| DELETE | /tickets/:id           | Delete ticket             |
-| POST   | /tickets/:id/reply     | Reply to a ticket         |
-| POST   | /tickets/:id/hupload/share | Create or reuse case Hupload share |
-| GET    | /tickets/:id/hupload/items | List files from case Hupload share |
-| PUT    | /tickets/:id/assign    | Assign ticket to agent    |
-| PUT    | /tickets/:id/claim     | Assign the current user as owner |
-| PUT    | /tickets/:id/owner     | Assign an eligible owner (administrator only) |
-| PUT    | /tickets/:id/status    | Change ticket status      |
+Routes marked **admin** answer `403 FORBIDDEN` (`admin role required`) to anyone else. Routes that concern a case also check that the caller can access the case's mailbox, and answer `403 FORBIDDEN` if not. Admins can access every mailbox.
 
-`PUT /tickets/:id/owner` accepts `{ "owner_id": "<user ObjectID>" }` and returns
-204. The selected user must be an administrator or have access to the ticket's
-mailbox. It returns `FORBIDDEN` for non-administrators, `USER_NOT_FOUND` for an
-unknown user, and `INVALID_OWNER` when the ID or mailbox eligibility is invalid.
+## Errors
 
-Query params for `GET /tickets`:
+Every error has the same shape, with an HTTP status that matches:
 
-| Param | Description |
-|-------|-------------|
-| `mailbox_id` | Restrict to one mailbox. Agents may only use a mailbox they can access. |
-| `status` | Exact status (`unassigned`, `active`, `waiting`, `closed`, `parked`). |
-| `include_closed=1` | Include closed and parked when `status` is omitted. |
-| `assignee_id` | Filter by assignee. |
-| `q` | Search subject, requester, tags, and message bodies (phrase match). Ticket `#1234` / `1234` matches by number only; values containing `@` match requester email. When `q` is set and `status` is omitted, closed and parked tickets are included. Results are capped at 50. |
+```json
+{ "error": { "code": "TICKET_NOT_FOUND", "message": "ticket not found" } }
+```
 
-### Users / Agents
+Success responses are JSON, or `204 No Content` when there is nothing to return.
 
-| Method | Path                   | Description               |
-|--------|------------------------|---------------------------|
-| GET    | /users                 | List users                |
-| POST   | /users                 | Create user               |
-| GET    | /users/:id             | Get user                  |
-| PUT    | /users/:id             | Update user               || DELETE | /users/:id             | Delete user               |
-### Email
+| Status | Codes |
+| --- | --- |
+| `400` | `INVALID_JSON`, `INVALID_ID`, `INVALID_INDEX`, `INVALID_OWNER`, `INVALID_ACTION`, `INVALID_SLUG`, `MISSING_FIELDS`, `MISSING_STATUS`, `NO_IDS`, `TOO_FEW`, `NOT_FOUND`, `SUBJECT_REQUIRED`, `NAME_REQUIRED`, `PASSWORD_TOO_SHORT`, `AVATAR_TOO_LARGE`, `NO_EMAIL_CONFIG`, `SMTP_NOT_CONFIGURED`, `HUPLOAD_NOT_CONFIGURED`, `HUPLOAD_INVALID_CONFIG` |
+| `401` | `UNAUTHORIZED`, `INVALID_CREDENTIALS` |
+| `403` | `FORBIDDEN`, `WRONG_PASSWORD`, `LOCAL_LOGIN_DISABLED`, `LAST_ADMIN` |
+| `404` | `TICKET_NOT_FOUND`, `USER_NOT_FOUND`, `MAILBOX_NOT_FOUND`, `ATTACHMENT_NOT_FOUND` |
+| `409` | `USER_EXISTS`, `SLUG_TAKEN`, `MAILBOX_HAS_TICKETS` |
+| `410` | `MOVED` (old per-instance email and signature settings, now per mailbox) |
+| `429` | `RATE_LIMITED` |
+| `502` | `IMAP_ERROR`, `SEND_FAILED`, `HUPLOAD_CREATE_FAILED`, `HUPLOAD_LIST_FAILED` |
+| `500` | `DB_ERROR`, `TOKEN_ERROR` |
 
-| Method | Path                   | Description               |
-|--------|------------------------|---------------------------|
-| GET    | /email/status          | IMAP polling status       |
+## Cases
 
-### Settings
+In the API, a case is a **ticket**. Statuses are `unassigned`, `active`, `waiting`, `closed` and `parked`. Priorities are `low`, `normal`, `high` and `urgent`.
 
-| Method | Path                   | Description               |
-|--------|------------------------|---------------------------|
-| GET    | /settings              | Get all settings          |
-| GET    | /settings/general/public | Get public settings (site name, hupload enabled flag) |
-| PUT    | /settings/email        | Update IMAP/SMTP config   |
-| PUT    | /settings/llm          | Update LLM endpoint config|
-| PUT    | /settings/hupload      | Update Hupload config (website URL, API key, share message) |
-| PUT    | /settings/auth         | Update auth/OIDC config   |
+| Route | Description |
+| --- | --- |
+| `GET /tickets` | List cases. See the query parameters below. |
+| `POST /tickets` | Create a case. Returns `201` with the case. |
+| `GET /tickets/{id}` | One case, with its messages. Marks it as read. `{id}` is the case id, **or the case number**, for example `/tickets/1042`. |
+| `PUT /tickets/{id}` | Change fields of the case. Protected fields are ignored: `id`, `number`, `mailbox_id`, `messages`, `owner_id`, `created_at`, thread and Hupload fields. |
+| `DELETE /tickets/{id}` | **Admin.** Delete the case and move its source emails to the Deleted folder. |
+| `POST /tickets/{id}/reply` | Reply to the requester. |
+| `POST /tickets/{id}/note` | Add a private note. |
+| `POST /tickets/{id}/retry-send` | Send a reply again. |
+| `PUT /tickets/{id}/status` | Set the status. |
+| `PUT /tickets/{id}/subject` | Rename the case. |
+| `PUT /tickets/{id}/claim` | Take the case for the caller. |
+| `PUT /tickets/{id}/owner` | **Admin.** Set the owner. |
+| `PUT /tickets/{id}/assign` | Set `assignee_id`. Kept for old clients: the web app uses the owner. |
+| `DELETE /tickets/{id}/messages/{index}` | Delete a message. `index` starts at 0. |
+| `GET /tickets/{id}/messages/{index}/attachments/{n}` | Download an attachment. |
+| `POST /tickets/bulk` | Act on several cases. |
+| `POST /tickets/merge` | Merge cases into the one with the lowest number. |
+| `POST /tickets/{id}/hupload/share` | Create, or get, the case's upload share. |
+| `GET /tickets/{id}/hupload/items` | List the files uploaded to the share. |
 
-### Dashboard
+### List cases
 
-| Method | Path                   | Description               |
-|--------|------------------------|---------------------------|
-| GET    | /stats                 | Ticket counts & metrics   |
+`GET /tickets` returns an array of cases without their messages, but with a `message_count`.
 
-## Error Format
+| Parameter | Meaning |
+| --- | --- |
+| `mailbox_id` | Only this mailbox. Without it, an admin gets every mailbox, and anyone else gets their own mailboxes. `403` if the caller cannot access it. |
+| `status` | Only this status. |
+| `include_closed` | Any value: include `closed` and `parked` cases. By default, they are left out when neither `status` nor `q` is given. |
+| `assignee_id` | Only cases with this `assignee_id`. |
+| `q` | Search text. A number or `#number` finds a case, text with `@` finds requester addresses, anything else is a phrase search. At most 50 cases come back. See [Searching](./guide/search). |
+
+Without `q`, cases are sorted by status (`unassigned`, `active`, `waiting`, `closed`, `parked`), then unread first, then most recently updated first.
+
+### Create a case
 
 ```json
 {
-  "error": {
-    "code": "TICKET_NOT_FOUND",
-    "message": "Ticket with ID abc123 not found"
-  }
+  "mailbox_id": "665f...",
+  "subject": "Printer is on fire",
+  "requester": { "name": "Alice", "email": "alice@example.com" },
+  "priority": "high",
+  "messages": []
 }
 ```
+
+`subject` is required. The status is always `unassigned` and the number comes from the shared sequence. Without `messages`, the first reply is sent as a new conversation.
+
+### Reply
+
+```json
+{ "body": "Plain text version", "html": "<p>HTML version</p>" }
+```
+
+The message is added to the case, the status becomes `waiting`, and the caller becomes the owner. If the mailbox has an SMTP host, the email is sent at once. Returns `201` with the message. A refusal from the SMTP server does not fail the call: the message is kept, and its `send_error` field holds the reason. Use `retry-send` with `{"message_index": 3}` to try again. It returns `{"status":"sent"}`, or `502 SEND_FAILED`.
+
+### Notes, status, owner
+
+| Route | Body |
+| --- | --- |
+| `POST /tickets/{id}/note` | `{"body": "...", "html": "..."}` |
+| `PUT /tickets/{id}/status` | `{"status": "closed"}` |
+| `PUT /tickets/{id}/subject` | `{"subject": "New subject"}` |
+| `PUT /tickets/{id}/owner` | `{"owner_id": "<user id>"}`. The user must be an admin or have access to the case's mailbox, or `400 INVALID_OWNER`. |
+
+Setting an owner, or claiming, moves an `unassigned` case to `active`. See [Owners, statuses and merging](./guide/ownership).
+
+### Bulk actions
+
+```json
+{ "ids": ["665f...", "665g..."], "action": "set_status", "status": "closed" }
+```
+
+| `action` | Effect | Response |
+| --- | --- | --- |
+| `mark_read`, `mark_unread` | Change the unread flag. | `{"updated": 2}` |
+| `set_status` | Needs `status`. | `{"updated": 2}` |
+| `delete` | **Admin.** | `{"deleted": 2}` |
+
+Cases in mailboxes the caller cannot access are silently left out.
+
+### Merge
+
+```json
+{ "ids": ["665f...", "665g..."] }
+```
+
+At least two cases are needed. The messages of all of them go to the case with the **lowest number**, in date order, and the subject is taken from the case that holds the most recent message. The others are deleted. Returns `{"merged_into": "<id>", "ticket_number": 1042}`.
+
+### Hupload
+
+`POST /tickets/{id}/hupload/share` returns `{"share": "...", "share_url": "...", "reused": false}`, with `201` for a new share and `200` when the case already had one. `GET /tickets/{id}/hupload/items` returns the same fields plus `items`, each with `filename`, `size`, `uploaded_at` and `download_url`. See [Hupload](./guide/hupload).
+
+## Dashboard
+
+| Route | Description |
+| --- | --- |
+| `GET /stats` | Counts of cases for the caller's mailboxes: `total`, `unassigned`, `active`, `waiting`, `closed`, `parked`. |
+
+## Users
+
+All routes are **admin** only.
+
+| Route | Description |
+| --- | --- |
+| `GET /users` | List users. Password hashes are never returned. |
+| `POST /users` | Create a user. Body: `name`, `email`, `role` (`admin` or `agent`), `password`. `email` and `password` are required. `409 USER_EXISTS` for a known email. Mailboxes are not taken here: use `PUT`. |
+| `GET /users/{id}` | One user. |
+| `PUT /users/{id}` | Change fields: `name`, `email`, `role`, `mailboxes` (array of mailbox ids), and `password` to set a new one. |
+| `DELETE /users/{id}` | Delete a user. The cases they owned lose their owner. `403 LAST_ADMIN` for the last admin. |
+
+## Mailboxes
+
+| Route | Description |
+| --- | --- |
+| `GET /mailboxes` | The mailboxes the caller can access, each with an `unread_count`. For non-admins, the `email` object (credentials) is emptied. |
+| `GET /mailboxes/{id}` | One mailbox. |
+| `GET /mailboxes/by-slug/{slug}` | One mailbox, by its slug. |
+| `POST /mailboxes` | **Admin.** Create. Body: `{"name": "Support"}`. The slug comes from the name. |
+| `PUT /mailboxes/{id}` | **Admin.** Change `name`, `slug`, `enabled`, `signature`, `oidc_group` and `email`. Other fields are ignored. |
+| `DELETE /mailboxes/{id}` | **Admin.** `409 MAILBOX_HAS_TICKETS` while cases remain. |
+| `POST /mailboxes/{id}/fetch` | **Admin.** Fetch now. Returns `{"created": 1, "updated": 0, "count": 1}`, or `502 IMAP_ERROR`. |
+| `POST /mailboxes/list-imap-folders` | **Admin.** Body: the `email` settings. Returns the folders of the account. |
+
+The `email` object has `imap_host`, `imap_port`, `imap_tls`, `imap_user`, `imap_password`, `imap_mailbox`, `sent_mailbox`, `deleted_mailbox`, `smtp_host`, `smtp_port`, `smtp_tls`, `smtp_user`, `smtp_password`, `smtp_from` and `poll_interval_seconds`.
+
+## Settings
+
+| Route | Description |
+| --- | --- |
+| `GET /settings/general/public` | No sign-in. `{"site_name": "...", "hupload_enabled": true}`. |
+| `GET /settings` | **Admin.** All global settings, including secrets, and `debug`. |
+| `PUT /settings/general` | **Admin.** `{"site_name": "...", "website_url": "..."}`. |
+| `PUT /settings/notifications` | **Admin.** `{"pushover_app_token": "..."}`. Empty removes it. |
+| `PUT /settings/hupload` | **Admin.** `{"website_url", "api_key", "share_message"}`. |
+| `PUT /settings/auth` | **Admin.** OIDC settings: `oidc_enabled`, `disable_local_login`, `oidc_issuer`, `oidc_client_id`, `oidc_client_secret`, `oidc_admin_group`. |
+| `GET /settings/auth/oidc-callback` | **Admin.** `{"callback_endpoint": "..."}`, the redirect URI to register. |
+| `PUT /settings/llm` | **Admin.** Stores LLM settings. Reserved: the web app does not use them yet. |
+
+## Sign-in and profile
+
+| Route | Description |
+| --- | --- |
+| `POST /auth/login` | Body: `email`, `password`. Returns `{"user": {...}, "token": "..."}`. `429` after too many failures. |
+| `GET /auth/me` | The signed-in user. |
+| `PUT /auth/password` | Body: `current_password`, `new_password` (8 characters at least). |
+| `PUT /auth/avatar` | Body: `{"avatar": "<data URL>"}`, under 100 KB. |
+| `PUT /auth/locale` | Body: `{"locale": "fr-FR"}`. |
+| `PUT /auth/pushover` | Body: `{"pushover_key": "..."}`. |
+| `PUT /auth/email-notifications` | Body: `email_notify_new_cases`, `email_notify_reply_to_my_cases`, `email_notify_any_email`. |
+
+### OIDC
+
+| Route | Description |
+| --- | --- |
+| `GET /auth/oidc/status` | `{"enabled": true, "disable_local_login": false}`. |
+| `GET /auth/oidc/start?redirect=/` | Redirects to the provider. `redirect` must be a path inside the app. |
+| `GET /auth/oidc/callback` | The redirect URI. On success, redirects to the app with the session token added to the address fragment. |
+
+### Passkeys
+
+| Route | Description |
+| --- | --- |
+| `GET /auth/passkeys` | The caller's passkeys. |
+| `DELETE /auth/passkeys/{id}` | Remove one of the caller's passkeys. |
+| `POST /auth/passkeys/register/begin` | Start a registration. Returns `session_id` and the WebAuthn `options`. |
+| `POST /auth/passkeys/register/finish` | Body: `session_id`, `name`, `response`. |
+| `POST /auth/passkeys/login/begin` | No sign-in. Returns `session_id` and `options`. |
+| `POST /auth/passkeys/login/finish` | No sign-in. Body: `session_id`, `response`. Returns the same as `login`. |
+
+## Maintenance
+
+| Route | Description |
+| --- | --- |
+| `GET /email/status` | Always `{"status": "not_configured"}`. Kept for old clients. |
+| `POST /email/reparse` | **Admin.** Re-read the stored original emails of all cases and rebuild their text, HTML and attachments. Returns `{"updated": 3}`, the number of cases changed. |
+
+The two health routes, `/livez` and `/readyz`, are not part of the API in the single binary. See [Health checks](./guide/deployment#health).

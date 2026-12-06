@@ -1,0 +1,45 @@
+/* Palette shared with the Helpdesk web app, which uses Mantine's default blue. */
+
+:root {
+  --vp-c-brand-1: #1c7ed6;
+  --vp-c-brand-2: #228be6;
+  --vp-c-brand-3: #1c7ed6;
+  --vp-c-brand-soft: rgba(34, 139, 230, 0.14);
+
+  --vp-home-hero-name-color: transparent;
+  --vp-home-hero-name-background: linear-gradient(120deg, #1c7ed6 30%, #15aabf);
+  --vp-home-hero-image-background-image: linear-gradient(-45deg, #228be6 30%, #15aabf 50%, #7950f2);
+  --vp-home-hero-image-filter: blur(56px);
+}
+
+.dark {
+  --vp-c-brand-1: #74c0fc;
+  --vp-c-brand-2: #4dabf7;
+  --vp-c-brand-3: #228be6;
+  --vp-c-brand-soft: rgba(77, 171, 247, 0.16);
+
+  --vp-home-hero-name-background: linear-gradient(120deg, #74c0fc 30%, #22b8cf);
+}
+
+@media (min-width: 960px) {
+  :root {
+    --vp-home-hero-image-filter: blur(68px);
+  }
+}
+
+/* The logo is a rounded square: give it a little room in the hero. */
+.VPHero .image-src {
+  max-width: 220px;
+  max-height: 220px;
+}
+
+/* Screenshots get a quiet frame so light images do not bleed into the page. */
+.vp-doc img:not(.VPImage) {
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 6px;
+}
+
+/* Keep names such as environment variables on one line inside tables. */
+.vp-doc table code {
+  white-space: nowrap;
+}

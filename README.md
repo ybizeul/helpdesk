@@ -100,11 +100,20 @@ This workflow:
 
 ## Documentation
 
-For technical details, see:
+The full documentation, with the guides for every feature, is published at <https://ybizeul.github.io/helpdesk/>. Its sources are in the `docs/` folder:
 
-- docs/architecture.md
-- docs/api.md
-- docs/data-model.md
+- [Installation](docs/guide/installation.md) and [first steps](docs/guide/first-steps.md)
+- [Configuration](docs/configuration.md)
+- [Architecture](docs/architecture.md), [API](docs/api.md) and [data model](docs/data-model.md)
+- [Development](docs/development.md)
+
+To preview the site locally:
+
+```sh
+cd docs
+npm install
+npm run dev
+```
 
 ## License
 
