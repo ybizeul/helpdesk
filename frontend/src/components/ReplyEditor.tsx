@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useEditor } from '@tiptap/react'
 import { Fragment, Slice } from '@tiptap/pm/model'
 import StarterKit from '@tiptap/starter-kit'
@@ -7,13 +7,35 @@ import Link from '@tiptap/extension-link'
 import Image from '@tiptap/extension-image'
 import Placeholder from '@tiptap/extension-placeholder'
 import { RichTextEditor } from '@mantine/tiptap'
-import { Button, Group, Box } from '@mantine/core'
-import { IconNotes, IconSend, IconCircleLetterCFilled, IconMobiledata } from '@tabler/icons-react'
+import { Button, Group, Box, Pill } from '@mantine/core'
+import { IconNotes, IconSend, IconCircleLetterCFilled, IconMobiledata, IconPaperclip } from '@tabler/icons-react'
 import { useMediaQuery } from '@mantine/hooks'
 import { notifications } from '@mantine/notifications'
 import '@mantine/tiptap/styles.css'
 
 const MAX_IMAGE_SIZE = 900
+
+// Keep in sync with the limits in backend/internal/api/reply_attachments.go.
+const MAX_ATTACHMENTS = 10
+const MAX_ATTACHMENT_SIZE = 10 * 1024 * 1024
+const MAX_ATTACHMENTS_TOTAL = 20 * 1024 * 1024
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function insertImageFile(view: any, file: File, pos?: number) {
+  const reader = new FileReader()
+  reader.onload = async () => {
+    const src = await resizeImage(reader.result as string)
+    const node = view.state.schema.nodes.image.create({ src })
+    const { tr } = view.state
+    view.dispatch(pos === undefined ? tr.replaceSelectionWith(node) : tr.insert(pos, node))
+  }
+  reader.readAsDataURL(file)
+}
 
 function insertPlainTextWithLineBreaks(view: any, rawText: string): boolean {
   const text = rawText.replace(/\r\n?/g, '\n')
@@ -101,9 +123,9 @@ async function normalizeBlobImageSources(html: string): Promise<string> {
 }
 
 interface ReplyEditorProps {
-  onSend: (html: string, text: string) => void
-  onSendAndClose?: (html: string, text: string) => void
-  onAddNote?: (html: string, text: string) => void
+  onSend: (html: string, text: string, files: File[]) => void | Promise<void>
+  onSendAndClose?: (html: string, text: string, files: File[]) => void | Promise<void>
+  onAddNote?: (html: string, text: string) => void | Promise<void>
   signature?: string
   showHuploadControl?: boolean
   onInsertHuploadShare?: () => Promise<string>
@@ -113,6 +135,36 @@ export function ReplyEditor({ onSend, onSendAndClose, onAddNote, signature, show
   const isMobile = useMediaQuery('(max-width: 768px)')
   const initialContent = signature ? `<p></p><p>--</p>${signature}` : ''
   const [isInsertingHupload, setIsInsertingHupload] = useState(false)
+  // Files pasted, dropped or picked for this reply. They are not part of the
+  // editor document: they travel with the reply as real email attachments.
+  const [files, setFiles] = useState<File[]>([])
+  const filesRef = useRef<File[]>([])
+  const fileInputRef = useRef<HTMLInputElement>(null)
+
+  const updateFiles = (next: File[]) => {
+    filesRef.current = next
+    setFiles(next)
+  }
+
+  const addFiles = (incoming: File[]) => {
+    let next = filesRef.current
+    let total = next.reduce((sum, f) => sum + f.size, 0)
+    for (const file of incoming) {
+      let problem = ''
+      if (file.size === 0) problem = 'is empty'
+      else if (file.size > MAX_ATTACHMENT_SIZE) problem = `is larger than ${formatFileSize(MAX_ATTACHMENT_SIZE)}`
+      else if (next.length >= MAX_ATTACHMENTS) problem = `would exceed the limit of ${MAX_ATTACHMENTS} files`
+      else if (total + file.size > MAX_ATTACHMENTS_TOTAL) problem = `would exceed ${formatFileSize(MAX_ATTACHMENTS_TOTAL)} in total`
+      if (problem) {
+        notifications.show({ title: 'File not attached', message: `${file.name || 'File'} ${problem}`, color: 'red' })
+        continue
+      }
+      next = [...next, file]
+      total += file.size
+    }
+    if (next !== filesRef.current) updateFiles(next)
+  }
+
   const editor = useEditor({
     extensions: [
       StarterKit,
@@ -124,6 +176,20 @@ export function ReplyEditor({ onSend, onSendAndClose, onAddNote, signature, show
     content: initialContent,
     editorProps: {
       handlePaste(view, event) {
+        // A file copied from a file manager arrives as a file (often together with its
+        // name as plain text), so check for non-image files before anything else.
+        const pastedFiles = Array.from(event.clipboardData?.files ?? [])
+        if (pastedFiles.some((f) => !f.type.startsWith('image/'))) {
+          event.preventDefault()
+          const others: File[] = []
+          for (const file of pastedFiles) {
+            if (file.type.startsWith('image/')) insertImageFile(view, file)
+            else others.push(file)
+          }
+          addFiles(others)
+          return true
+        }
+
         const plainText = event.clipboardData?.getData('text/plain')
         const htmlText = event.clipboardData?.getData('text/html')
         if (plainText && !htmlText) {
@@ -141,68 +207,64 @@ export function ReplyEditor({ onSend, onSendAndClose, onAddNote, signature, show
           if (item.type.startsWith('image/')) {
             event.preventDefault()
             const file = item.getAsFile()
-            if (!file) return true
-            const reader = new FileReader()
-            reader.onload = async () => {
-              const src = await resizeImage(reader.result as string)
-              view.dispatch(
-                view.state.tr.replaceSelectionWith(
-                  view.state.schema.nodes.image.create({ src })
-                )
-              )
-            }
-            reader.readAsDataURL(file)
+            if (file) insertImageFile(view, file)
             return true
           }
         }
         return false
       },
       handleDrop(view, event) {
-        const files = event.dataTransfer?.files
-        if (!files?.length) return false
-        for (const file of files) {
-          if (file.type.startsWith('image/')) {
-            event.preventDefault()
-            const reader = new FileReader()
-            reader.onload = async () => {
-              const src = await resizeImage(reader.result as string)
-              const { tr } = view.state
-              const pos = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos ?? tr.selection.from
-              view.dispatch(
-                tr.insert(pos, view.state.schema.nodes.image.create({ src }))
-              )
-            }
-            reader.readAsDataURL(file)
-            return true
-          }
+        const dropped = Array.from(event.dataTransfer?.files ?? [])
+        if (!dropped.length) return false
+        event.preventDefault()
+        const pos = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos ?? view.state.selection.from
+        const others: File[] = []
+        for (const file of dropped) {
+          if (file.type.startsWith('image/')) insertImageFile(view, file, pos)
+          else others.push(file)
         }
-        return false
+        addFiles(others)
+        return true
       },
     },
   })
 
-  const handleSend = async () => {
-    if (!editor || editor.isEmpty) return
+  // Clears the editor right away, and puts the draft (text and files) back if sending fails.
+  const submit = async (callback: ((html: string, text: string, files: File[]) => void | Promise<void>) | undefined) => {
+    if (!editor || !callback || (editor.isEmpty && filesRef.current.length === 0)) return
     const html = await normalizeBlobImageSources(editor.getHTML())
     const text = editor.getText()
+    const attached = filesRef.current
     editor.commands.setContent(initialContent)
-    onSend(html, text)
+    updateFiles([])
+    try {
+      await callback(html, text, attached)
+    } catch (e: any) {
+      editor.commands.setContent(html)
+      updateFiles(attached)
+      notifications.show({ title: 'Send failed', message: e?.message || 'Failed to send the reply', color: 'red' })
+    }
   }
 
-  const handleSendAndClose = async () => {
-    if (!editor || editor.isEmpty || !onSendAndClose) return
-    const html = await normalizeBlobImageSources(editor.getHTML())
-    const text = editor.getText()
-    editor.commands.setContent(initialContent)
-    onSendAndClose(html, text)
-  }
+  const handleSend = () => submit(onSend)
+
+  const handleSendAndClose = () => submit(onSendAndClose)
 
   const handleAddNote = async () => {
     if (!editor || editor.isEmpty || !onAddNote) return
+    if (filesRef.current.length > 0) {
+      notifications.show({ title: 'Attachments not supported', message: 'Private notes cannot have attachments. Remove the files first.', color: 'red' })
+      return
+    }
     const html = await normalizeBlobImageSources(editor.getHTML())
     const text = editor.getText()
     editor.commands.setContent(initialContent)
-    onAddNote(html, text)
+    try {
+      await onAddNote(html, text)
+    } catch (e: any) {
+      editor.commands.setContent(html)
+      notifications.show({ title: 'Note failed', message: e?.message || 'Failed to save the note', color: 'red' })
+    }
   }
 
   const handleInsertHupload = async () => {
@@ -242,6 +304,15 @@ export function ReplyEditor({ onSend, onSendAndClose, onAddNote, signature, show
             <RichTextEditor.Code />
             <RichTextEditor.CodeBlock />
           </RichTextEditor.ControlsGroup>
+          <RichTextEditor.ControlsGroup>
+            <RichTextEditor.Control
+              onClick={() => fileInputRef.current?.click()}
+              title="Attach files"
+              aria-label="Attach files"
+            >
+              <IconPaperclip size={16} />
+            </RichTextEditor.Control>
+          </RichTextEditor.ControlsGroup>
           {showHuploadControl && (
             <RichTextEditor.ControlsGroup>
               <RichTextEditor.Control
@@ -257,6 +328,30 @@ export function ReplyEditor({ onSend, onSendAndClose, onAddNote, signature, show
         </RichTextEditor.Toolbar>
         <RichTextEditor.Content />
       </RichTextEditor>
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        hidden
+        onChange={(e) => {
+          addFiles(Array.from(e.target.files ?? []))
+          e.target.value = ''
+        }}
+      />
+      {files.length > 0 && (
+        <Pill.Group mx="md" mt="xs">
+          {files.map((file, i) => (
+            <Pill
+              key={`${file.name}-${i}`}
+              withRemoveButton
+              onRemove={() => updateFiles(filesRef.current.filter((_, j) => j !== i))}
+              title={file.name}
+            >
+              {file.name} ({formatFileSize(file.size)})
+            </Pill>
+          ))}
+        </Pill.Group>
+      )}
       <Group justify="space-between" m="md">
         <Box>
           {onAddNote && (

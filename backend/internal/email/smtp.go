@@ -69,9 +69,16 @@ func buildChildThreadIndex(parentBase64 string) string {
 	return base64.StdEncoding.EncodeToString(result)
 }
 
+// OutgoingAttachment is a file sent along with a reply as a regular MIME attachment.
+type OutgoingAttachment struct {
+	Filename    string
+	ContentType string
+	Data        []byte
+}
+
 // SendReply sends an email reply to the ticket requester (and Cc recipients) via SMTP.
 // Returns the generated Message-ID and the raw message bytes.
-func SendReply(cfg models.EmailSettings, to string, cc []string, subject, textBody, htmlBody string, headers ReplyHeaders) (string, []byte, error) {
+func SendReply(cfg models.EmailSettings, to string, cc []string, subject, textBody, htmlBody string, headers ReplyHeaders, attachments []OutgoingAttachment) (string, []byte, error) {
 	if cfg.SMTPHost == "" {
 		return "", nil, fmt.Errorf("SMTP not configured")
 	}
@@ -98,81 +105,7 @@ func SendReply(cfg models.EmailSettings, to string, cc []string, subject, textBo
 	}
 	messageID := fmt.Sprintf("<%x.%d@%s>", randBytes, time.Now().UnixNano(), domain)
 
-	// Build MIME message
-	altBoundary := "----=_HelpDeskBoundary_alt"
-	relBoundary := "----=_HelpDeskBoundary_rel"
-
-	// Extract inline base64 images from HTML and convert to CID attachments
-	var cidParts []cidAttachment
-	processedHTML := htmlBody
-	if processedHTML != "" {
-		processedHTML, cidParts = extractInlineImages(processedHTML)
-	}
-
-	var msg strings.Builder
-
-	msg.WriteString("From: " + from + "\r\n")
-	msg.WriteString("To: " + to + "\r\n")
-	if len(cc) > 0 {
-		msg.WriteString("Cc: " + strings.Join(cc, ", ") + "\r\n")
-	}
-	msg.WriteString("Subject: " + mime.QEncoding.Encode("utf-8", subject) + "\r\n")
-	msg.WriteString("Message-ID: " + messageID + "\r\n")
-	if headers.InReplyTo != "" {
-		msg.WriteString("In-Reply-To: " + headers.InReplyTo + "\r\n")
-	}
-	if len(headers.References) > 0 {
-		msg.WriteString("References: " + strings.Join(headers.References, " ") + "\r\n")
-	}
-	if headers.ThreadTopic != "" {
-		msg.WriteString("Thread-Topic: " + headers.ThreadTopic + "\r\n")
-	}
-	if childIdx := buildChildThreadIndex(headers.ThreadIndex); childIdx != "" {
-		msg.WriteString("Thread-Index: " + childIdx + "\r\n")
-	}
-	msg.WriteString("Date: " + time.Now().UTC().Format(time.RFC1123Z) + "\r\n")
-	msg.WriteString("MIME-Version: 1.0\r\n")
-
-	if len(cidParts) > 0 {
-		// multipart/alternative with a multipart/related HTML branch.
-		// This layout is more broadly compatible across mail clients.
-		msg.WriteString("Content-Type: multipart/alternative; boundary=\"" + altBoundary + "\"\r\n")
-		msg.WriteString("\r\n")
-
-		// Plain text alternative
-		writePlainTextPart(&msg, altBoundary, textBody)
-
-		// HTML + inline images as related content
-		msg.WriteString("--" + altBoundary + "\r\n")
-		msg.WriteString("Content-Type: multipart/related; boundary=\"" + relBoundary + "\"\r\n")
-		msg.WriteString("\r\n")
-
-		// Root HTML related part
-		writeHTMLPart(&msg, relBoundary, processedHTML)
-
-		// CID image parts
-		for _, cp := range cidParts {
-			msg.WriteString("--" + relBoundary + "\r\n")
-			msg.WriteString("Content-Type: " + cp.contentType + "\r\n")
-			msg.WriteString("Content-Transfer-Encoding: base64\r\n")
-			msg.WriteString("Content-ID: <" + cp.cid + ">\r\n")
-			msg.WriteString("Content-Disposition: inline\r\n")
-			msg.WriteString("\r\n")
-			writeBase64Wrapped(&msg, cp.data)
-			msg.WriteString("\r\n")
-		}
-
-		msg.WriteString("--" + relBoundary + "--\r\n")
-		msg.WriteString("--" + altBoundary + "--\r\n")
-	} else {
-		// Simple multipart/alternative (no inline images)
-		msg.WriteString("Content-Type: multipart/alternative; boundary=\"" + altBoundary + "\"\r\n")
-		msg.WriteString("\r\n")
-
-		writeAlternativeParts(&msg, altBoundary, textBody, processedHTML)
-	}
-
-	msgBytes := []byte(msg.String())
+	msgBytes := buildMessage(from, to, cc, subject, messageID, textBody, htmlBody, headers, attachments)
 
 	// Connect and send
 	if cfg.SMTPTLS && port == 465 {
@@ -328,6 +261,131 @@ func extractInlineImages(html string) (string, []cidAttachment) {
 	})
 
 	return result, parts
+}
+
+// buildMessage assembles the raw RFC 5322 message. Without attachments the
+// body is multipart/alternative (optionally with a multipart/related HTML
+// branch for inline images); with attachments that whole body becomes the
+// first part of a multipart/mixed message.
+func buildMessage(from, to string, cc []string, subject, messageID, textBody, htmlBody string, headers ReplyHeaders, attachments []OutgoingAttachment) []byte {
+	altBoundary := "----=_HelpDeskBoundary_alt"
+	relBoundary := "----=_HelpDeskBoundary_rel"
+	mixBoundary := "----=_HelpDeskBoundary_mix"
+
+	// Extract inline base64 images from HTML and convert to CID attachments
+	var cidParts []cidAttachment
+	processedHTML := htmlBody
+	if processedHTML != "" {
+		processedHTML, cidParts = extractInlineImages(processedHTML)
+	}
+
+	var msg strings.Builder
+
+	msg.WriteString("From: " + from + "\r\n")
+	msg.WriteString("To: " + to + "\r\n")
+	if len(cc) > 0 {
+		msg.WriteString("Cc: " + strings.Join(cc, ", ") + "\r\n")
+	}
+	msg.WriteString("Subject: " + mime.QEncoding.Encode("utf-8", subject) + "\r\n")
+	msg.WriteString("Message-ID: " + messageID + "\r\n")
+	if headers.InReplyTo != "" {
+		msg.WriteString("In-Reply-To: " + headers.InReplyTo + "\r\n")
+	}
+	if len(headers.References) > 0 {
+		msg.WriteString("References: " + strings.Join(headers.References, " ") + "\r\n")
+	}
+	if headers.ThreadTopic != "" {
+		msg.WriteString("Thread-Topic: " + headers.ThreadTopic + "\r\n")
+	}
+	if childIdx := buildChildThreadIndex(headers.ThreadIndex); childIdx != "" {
+		msg.WriteString("Thread-Index: " + childIdx + "\r\n")
+	}
+	msg.WriteString("Date: " + time.Now().UTC().Format(time.RFC1123Z) + "\r\n")
+	msg.WriteString("MIME-Version: 1.0\r\n")
+
+	// The content part holds the text/HTML bodies and any inline images.
+	var content strings.Builder
+	if len(cidParts) > 0 {
+		// multipart/alternative with a multipart/related HTML branch.
+		// This layout is more broadly compatible across mail clients.
+		writePlainTextPart(&content, altBoundary, textBody)
+
+		content.WriteString("--" + altBoundary + "\r\n")
+		content.WriteString("Content-Type: multipart/related; boundary=\"" + relBoundary + "\"\r\n")
+		content.WriteString("\r\n")
+
+		writeHTMLPart(&content, relBoundary, processedHTML)
+
+		for _, cp := range cidParts {
+			content.WriteString("--" + relBoundary + "\r\n")
+			content.WriteString("Content-Type: " + cp.contentType + "\r\n")
+			content.WriteString("Content-Transfer-Encoding: base64\r\n")
+			content.WriteString("Content-ID: <" + cp.cid + ">\r\n")
+			content.WriteString("Content-Disposition: inline\r\n")
+			content.WriteString("\r\n")
+			writeBase64Wrapped(&content, cp.data)
+			content.WriteString("\r\n")
+		}
+
+		content.WriteString("--" + relBoundary + "--\r\n")
+		content.WriteString("--" + altBoundary + "--\r\n")
+	} else {
+		// Simple multipart/alternative (no inline images)
+		writeAlternativeParts(&content, altBoundary, textBody, processedHTML)
+	}
+	contentType := "multipart/alternative; boundary=\"" + altBoundary + "\""
+
+	if len(attachments) == 0 {
+		msg.WriteString("Content-Type: " + contentType + "\r\n\r\n")
+		msg.WriteString(content.String())
+		return []byte(msg.String())
+	}
+
+	msg.WriteString("Content-Type: multipart/mixed; boundary=\"" + mixBoundary + "\"\r\n\r\n")
+	msg.WriteString("--" + mixBoundary + "\r\n")
+	msg.WriteString("Content-Type: " + contentType + "\r\n\r\n")
+	msg.WriteString(content.String())
+	for _, att := range attachments {
+		writeAttachmentPart(&msg, mixBoundary, att)
+	}
+	msg.WriteString("--" + mixBoundary + "--\r\n")
+	return []byte(msg.String())
+}
+
+// writeAttachmentPart writes one file as a base64 attachment part. Filenames
+// are encoded per RFC 2231 by mime.FormatMediaType, so non-ASCII names survive.
+func writeAttachmentPart(msg *strings.Builder, boundary string, att OutgoingAttachment) {
+	filename := strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, att.Filename)
+	if filename == "" {
+		filename = "attachment"
+	}
+
+	mediaType, params, err := mime.ParseMediaType(att.ContentType)
+	if err != nil {
+		mediaType, params = "application/octet-stream", map[string]string{}
+	}
+	params["name"] = filename
+	contentType := mime.FormatMediaType(mediaType, params)
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	disposition := mime.FormatMediaType("attachment", map[string]string{"filename": filename})
+	if disposition == "" {
+		disposition = "attachment"
+	}
+
+	msg.WriteString("--" + boundary + "\r\n")
+	msg.WriteString("Content-Type: " + contentType + "\r\n")
+	msg.WriteString("Content-Transfer-Encoding: base64\r\n")
+	msg.WriteString("Content-Disposition: " + disposition + "\r\n")
+	msg.WriteString("\r\n")
+	writeBase64Wrapped(msg, att.Data)
+	msg.WriteString("\r\n")
 }
 
 func writeAlternativeParts(msg *strings.Builder, boundary, textBody, htmlBody string) {

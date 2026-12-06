@@ -329,9 +329,9 @@ export function TicketDetailPage({ ticketId: propId, onBack, onTicketUpdate, onN
     onTicketUpdate?.()
   }
 
-  const handleSend = async (html: string, text: string) => {
+  const handleSend = async (html: string, text: string, files: File[] = []) => {
     if (!id) return
-    const result = await api.tickets.reply(id, { body: text, html })
+    const result = await api.tickets.reply(id, { body: text, html }, files)
     if (result.send_error) {
       notifications.show({ title: 'Send failed', message: result.send_error, color: 'red' })
     } else {
@@ -341,14 +341,21 @@ export function TicketDetailPage({ ticketId: propId, onBack, onTicketUpdate, onN
     onTicketUpdate?.()
   }
 
-  const handleSendAndClose = async (html: string, text: string) => {
+  const handleSendAndClose = async (html: string, text: string, files: File[] = []) => {
     if (!id) return
-    const result = await api.tickets.reply(id, { body: text, html })
-    await api.tickets.setStatus(id, 'closed')
+    const result = await api.tickets.reply(id, { body: text, html }, files)
+    let closed = true
+    try {
+      await api.tickets.setStatus(id, 'closed')
+    } catch (e: any) {
+      // The reply is already saved, so report this here instead of failing the whole send.
+      closed = false
+      notifications.show({ title: 'Could not close case', message: e?.message || 'Failed to update status', color: 'red' })
+    }
     if (result.send_error) {
       notifications.show({ title: 'Send failed', message: result.send_error, color: 'red' })
     } else {
-      notifications.show({ title: 'Reply sent & case closed', message: 'Email delivered successfully', color: 'green' })
+      notifications.show({ title: closed ? 'Reply sent & case closed' : 'Reply sent', message: 'Email delivered successfully', color: 'green' })
     }
     api.tickets.get(id).then(setTicket)
     onTicketUpdate?.()

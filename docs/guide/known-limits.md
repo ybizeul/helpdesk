@@ -9,7 +9,7 @@ Helpdesk does a focused job, and it has edges. This page lists the ones that mos
 - **Polling, not push.** New mail is found by polling, every 60 seconds by default. A single interval applies to all mailboxes: the shortest of them.
 - **Messages without a `Message-ID` are skipped.** Almost every mail client adds one, but some scripts and devices do not.
 - **First fetch reads unread mail only.** Older mail that is already marked as read is not imported. See [What is read](./email-to-case#what-is-read).
-- **No file attachments on replies.** You can paste images, and ask for files with [Hupload](./hupload).
+- **Attachment size on replies.** A reply can have up to 10 files, 10 MB each and 20 MB in total. For larger files, use [Hupload](./hupload). Private notes cannot have attachments.
 - **A mailbox without SMTP looks like it sends.** The reply is saved in the case, but no email leaves. See [Replying](./replying#when-sending-fails).
 - **Large messages.** The original email of each message is stored inside its case, and MongoDB limits one document to 16 MB. A case that accumulates very large mails can reach that limit.
 

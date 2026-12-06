@@ -593,9 +593,9 @@ func (h *handlers) replyTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var msg models.Message
-	if err := readJSON(r, &msg); err != nil {
-		writeError(w, http.StatusBadRequest, "INVALID_JSON", err.Error())
+	msg, uploads, reqErr := readReplyRequest(w, r)
+	if reqErr != nil {
+		writeError(w, reqErr.Status, reqErr.Code, reqErr.Message)
 		return
 	}
 	msg.CreatedAt = time.Now()
@@ -619,11 +619,27 @@ func (h *handlers) replyTicket(w http.ResponseWriter, r *http.Request) {
 	claims := ctx.Value(claimsKey).(*jwtClaims)
 	setFields := bson.M{"updated_at": time.Now(), "status": models.TicketStatusWaiting, "owner_id": claims.Sub}
 
+	if len(uploads) > 0 {
+		refs, err := h.storeReplyUploads(ctx, ticket.ID, uploads)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "DB_ERROR", err.Error())
+			return
+		}
+		msg.Attachments = refs
+	}
+
 	_, err = h.db.Tickets().UpdateByID(ctx, oid, bson.M{
 		"$push": bson.M{"messages": msg},
 		"$set":  setFields,
 	})
 	if err != nil {
+		var ids []bson.ObjectID
+		for _, ref := range msg.Attachments {
+			if aid, convErr := bson.ObjectIDFromHex(ref.AttachmentID); convErr == nil {
+				ids = append(ids, aid)
+			}
+		}
+		h.deleteAttachmentDocs(ctx, ids)
 		writeError(w, http.StatusInternalServerError, "DB_ERROR", err.Error())
 		return
 	}
@@ -633,7 +649,7 @@ func (h *handlers) replyTicket(w http.ResponseWriter, r *http.Request) {
 		replyHeaders := buildReplyHeaders(ticket)
 		cc := collectCc(ticket, mb.Email)
 		to := formatTicketRequesterAddress(ticket.Requester)
-		generatedID, rawMsg, sendErr := email.SendReply(mb.Email, to, cc, subject, msg.Body, msg.HTML, replyHeaders)
+		generatedID, rawMsg, sendErr := email.SendReply(mb.Email, to, cc, subject, msg.Body, msg.HTML, replyHeaders, outgoingFromUploads(uploads))
 		if sendErr != nil {
 			slog.Error("failed to send reply email", "ticket", ticket.Number, "to", ticket.Requester.Email, "error", sendErr)
 			msg.SendError = sendErr.Error()
@@ -700,7 +716,12 @@ func (h *handlers) retrySend(w http.ResponseWriter, r *http.Request) {
 	replyHeaders := buildReplyHeaders(ticket)
 	cc := collectCc(ticket, mb.Email)
 	to := formatTicketRequesterAddress(ticket.Requester)
-	generatedID, rawMsg, sendErr := email.SendReply(mb.Email, to, cc, subject, msg.Body, msg.HTML, replyHeaders)
+	outgoing, loadErr := h.loadOutgoingAttachments(ctx, msg.Attachments)
+	if loadErr != nil {
+		writeError(w, http.StatusInternalServerError, "ATTACHMENT_LOAD_FAILED", loadErr.Error())
+		return
+	}
+	generatedID, rawMsg, sendErr := email.SendReply(mb.Email, to, cc, subject, msg.Body, msg.HTML, replyHeaders, outgoing)
 
 	arrayFilter := fmt.Sprintf("messages.%d.send_error", body.MessageIndex)
 	if sendErr != nil {

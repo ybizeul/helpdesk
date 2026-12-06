@@ -70,9 +70,9 @@ Then the HTTP server starts, and the poller. On `SIGINT` or `SIGTERM`, the polle
 
 ## How a reply leaves
 
-1. The web app sends the text and the HTML of the reply to `POST /tickets/{id}/reply`.
+1. The web app sends the text and the HTML of the reply, and any attached files, to `POST /tickets/{id}/reply`.
 2. The server stores the message in the case, sets the status to `waiting` and the owner to the sender, then answers `201`.
-3. If the mailbox has an SMTP host, it builds the email with the subject `Re: [#1042] ...`, the threading headers `In-Reply-To`, `References`, `Thread-Topic` and `Thread-Index`, and a generated `Message-ID`. It sends it, and stores the `Message-ID` on the message.
+3. If the mailbox has an SMTP host, it builds the email with the subject `Re: [#1042] ...`, the threading headers `In-Reply-To`, `References`, `Thread-Topic` and `Thread-Index`, and a generated `Message-ID`. Attached files become MIME attachments, and are read back from the `attachments` collection when a message is sent again. It sends it, and stores the `Message-ID` on the message.
 4. If sending fails, the error is stored on the message as `send_error`. The web app shows it, with a retry button.
 5. A copy of the sent email is appended to the Sent folder of the mailbox, if one is set.
 

@@ -131,7 +131,7 @@ func sendInternalNotificationEmail(cfg models.EmailSettings, to, subject, textBo
 	if cfg.SMTPHost == "" {
 		return fmt.Errorf("SMTP not configured")
 	}
-	_, _, err := email.SendReply(cfg, to, nil, subject, textBody, htmlBody, email.ReplyHeaders{})
+	_, _, err := email.SendReply(cfg, to, nil, subject, textBody, htmlBody, email.ReplyHeaders{}, nil)
 	return err
 }
 
