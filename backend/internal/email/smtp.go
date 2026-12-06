@@ -281,24 +281,31 @@ func buildMessage(from, to string, cc []string, subject, messageID, textBody, ht
 
 	var msg strings.Builder
 
-	msg.WriteString("From: " + from + "\r\n")
-	msg.WriteString("To: " + to + "\r\n")
-	if len(cc) > 0 {
-		msg.WriteString("Cc: " + strings.Join(cc, ", ") + "\r\n")
+	// Every value goes through headerLine: subjects, thread topics, references
+	// and Cc addresses come from received mail, and stored tickets may predate
+	// the cleanup done when mail is parsed.
+	writeHeader := func(name, value string) {
+		msg.WriteString(name + ": " + headerLine(value) + "\r\n")
 	}
-	msg.WriteString("Subject: " + mime.QEncoding.Encode("utf-8", subject) + "\r\n")
-	msg.WriteString("Message-ID: " + messageID + "\r\n")
+
+	writeHeader("From", from)
+	writeHeader("To", to)
+	if len(cc) > 0 {
+		writeHeader("Cc", strings.Join(cc, ", "))
+	}
+	writeHeader("Subject", mime.QEncoding.Encode("utf-8", headerLine(subject)))
+	writeHeader("Message-ID", messageID)
 	if headers.InReplyTo != "" {
-		msg.WriteString("In-Reply-To: " + headers.InReplyTo + "\r\n")
+		writeHeader("In-Reply-To", headers.InReplyTo)
 	}
 	if len(headers.References) > 0 {
-		msg.WriteString("References: " + strings.Join(headers.References, " ") + "\r\n")
+		writeHeader("References", strings.Join(headers.References, " "))
 	}
 	if headers.ThreadTopic != "" {
-		msg.WriteString("Thread-Topic: " + headers.ThreadTopic + "\r\n")
+		writeHeader("Thread-Topic", headers.ThreadTopic)
 	}
 	if childIdx := buildChildThreadIndex(headers.ThreadIndex); childIdx != "" {
-		msg.WriteString("Thread-Index: " + childIdx + "\r\n")
+		writeHeader("Thread-Index", childIdx)
 	}
 	msg.WriteString("Date: " + time.Now().UTC().Format(time.RFC1123Z) + "\r\n")
 	msg.WriteString("MIME-Version: 1.0\r\n")
@@ -318,7 +325,7 @@ func buildMessage(from, to string, cc []string, subject, messageID, textBody, ht
 
 		for _, cp := range cidParts {
 			content.WriteString("--" + relBoundary + "\r\n")
-			content.WriteString("Content-Type: " + cp.contentType + "\r\n")
+			content.WriteString("Content-Type: " + headerLine(cp.contentType) + "\r\n")
 			content.WriteString("Content-Transfer-Encoding: base64\r\n")
 			content.WriteString("Content-ID: <" + cp.cid + ">\r\n")
 			content.WriteString("Content-Disposition: inline\r\n")

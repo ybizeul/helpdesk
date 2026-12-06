@@ -287,32 +287,53 @@ func (h *handlers) listTickets(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, results)
 }
 
+// createTicketRequest lists what a client may set on a new case. Messages are
+// left out on purpose: they would let a caller point attachment references at
+// files of other cases. The first message is sent with the reply endpoint.
+type createTicketRequest struct {
+	Subject   string                `json:"subject"`
+	MailboxID string                `json:"mailbox_id"`
+	Priority  models.TicketPriority `json:"priority"`
+	Requester models.Requester      `json:"requester"`
+	Tags      []string              `json:"tags"`
+}
+
 func (h *handlers) createTicket(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	var t models.Ticket
-	if err := readJSON(r, &t); err != nil {
+	var body createTicketRequest
+	if err := readJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "INVALID_JSON", err.Error())
 		return
 	}
 
-	if t.MailboxID != "" && !userCanAccessMailbox(h, r, t.MailboxID) {
+	if body.MailboxID != "" && !userCanAccessMailbox(h, r, body.MailboxID) {
 		writeError(w, http.StatusForbidden, "FORBIDDEN", "no access to this mailbox")
 		return
 	}
 
-	if strings.TrimSpace(t.Subject) == "" {
+	if strings.TrimSpace(body.Subject) == "" {
 		writeError(w, http.StatusBadRequest, "SUBJECT_REQUIRED", "subject must not be empty")
+		return
+	}
+	if body.Priority == "" {
+		body.Priority = models.PriorityNormal
+	}
+	if !validTicketPriority(body.Priority) {
+		writeError(w, http.StatusBadRequest, "INVALID_PRIORITY", "unknown priority")
 		return
 	}
 
 	now := time.Now()
-	t.ID = ""
-	t.OwnerID = ""
-	t.Status = models.TicketStatusUnassigned
-	t.CreatedAt = now
-	t.UpdatedAt = now
-	if t.Messages == nil {
-		t.Messages = []models.Message{}
+	t := models.Ticket{
+		Subject:   body.Subject,
+		MailboxID: body.MailboxID,
+		Status:    models.TicketStatusUnassigned,
+		Priority:  body.Priority,
+		Requester: body.Requester,
+		Tags:      body.Tags,
+		Messages:  []models.Message{},
+		CreatedAt: now,
+		UpdatedAt: now,
 	}
 
 	num, err := h.db.NextTicketNumber(ctx)
@@ -382,13 +403,16 @@ func (h *handlers) updateTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var updates map[string]any
-	if err := readJSON(r, &updates); err != nil {
+	var body ticketUpdateRequest
+	if err := readJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "INVALID_JSON", err.Error())
 		return
 	}
-	updates["updated_at"] = time.Now()
-	removeProtectedTicketUpdates(updates)
+	updates, err := ticketUpdateFields(body, time.Now())
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "INVALID_UPDATE", err.Error())
+		return
+	}
 
 	result, err := h.db.Tickets().UpdateByID(ctx, oid, bson.M{"$set": updates})
 	if err != nil {
@@ -402,19 +426,62 @@ func (h *handlers) updateTicket(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func removeProtectedTicketUpdates(updates map[string]any) {
-	delete(updates, "_id")
-	delete(updates, "id")
-	delete(updates, "mailbox_id")
-	delete(updates, "messages")
-	delete(updates, "number")
-	delete(updates, "created_at")
-	delete(updates, "email_thread_id")
-	delete(updates, "thread_topic")
-	delete(updates, "thread_index")
-	delete(updates, "hupload_share")
-	delete(updates, "hupload_url")
-	delete(updates, "owner_id")
+// ticketUpdateRequest lists the only fields the generic update may change.
+// Anything else in the body, including dotted paths such as
+// "messages.0.attachments", is ignored.
+type ticketUpdateRequest struct {
+	Subject   *string                `json:"subject"`
+	Status    *models.TicketStatus   `json:"status"`
+	Priority  *models.TicketPriority `json:"priority"`
+	Tags      *[]string              `json:"tags"`
+	Requester *models.Requester      `json:"requester"`
+}
+
+func ticketUpdateFields(body ticketUpdateRequest, now time.Time) (bson.M, error) {
+	set := bson.M{"updated_at": now}
+	if body.Subject != nil {
+		subject := strings.TrimSpace(*body.Subject)
+		if subject == "" {
+			return nil, errors.New("subject must not be empty")
+		}
+		set["subject"] = subject
+	}
+	if body.Status != nil {
+		if !validTicketStatus(*body.Status) {
+			return nil, fmt.Errorf("unknown status %q", *body.Status)
+		}
+		set["status"] = *body.Status
+	}
+	if body.Priority != nil {
+		if !validTicketPriority(*body.Priority) {
+			return nil, fmt.Errorf("unknown priority %q", *body.Priority)
+		}
+		set["priority"] = *body.Priority
+	}
+	if body.Tags != nil {
+		set["tags"] = *body.Tags
+	}
+	if body.Requester != nil {
+		set["requester"] = *body.Requester
+	}
+	return set, nil
+}
+
+func validTicketStatus(s models.TicketStatus) bool {
+	switch s {
+	case models.TicketStatusUnassigned, models.TicketStatusActive, models.TicketStatusWaiting,
+		models.TicketStatusClosed, models.TicketStatusParked:
+		return true
+	}
+	return false
+}
+
+func validTicketPriority(p models.TicketPriority) bool {
+	switch p {
+	case models.PriorityLow, models.PriorityNormal, models.PriorityHigh, models.PriorityUrgent:
+		return true
+	}
+	return false
 }
 
 func (h *handlers) renameTicket(w http.ResponseWriter, r *http.Request) {
@@ -559,7 +626,7 @@ func (h *handlers) deleteMessage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(attachmentOIDs) > 0 {
-		if _, err := h.db.Attachments().DeleteMany(ctx, bson.M{"_id": bson.M{"$in": attachmentOIDs}}); err != nil {
+		if _, err := h.db.Attachments().DeleteMany(ctx, bson.M{"_id": bson.M{"$in": attachmentOIDs}, "ticket_id": ticket.ID}); err != nil {
 			slog.Warn("failed to cleanup attachment docs by attachment IDs", "ticket", ticket.ID, "error", err)
 		}
 	}
@@ -718,7 +785,7 @@ func (h *handlers) retrySend(w http.ResponseWriter, r *http.Request) {
 	replyHeaders := buildReplyHeaders(ticket)
 	cc := collectCc(ticket, mb.Email)
 	to := formatTicketRequesterAddress(ticket.Requester)
-	outgoing, loadErr := h.loadOutgoingAttachments(ctx, msg.Attachments)
+	outgoing, loadErr := h.loadOutgoingAttachments(ctx, ticket.ID, msg.Attachments)
 	if loadErr != nil {
 		writeError(w, http.StatusInternalServerError, "ATTACHMENT_LOAD_FAILED", loadErr.Error())
 		return
@@ -1021,18 +1088,14 @@ func (h *handlers) downloadAttachment(w http.ResponseWriter, r *http.Request) {
 	att := msg.Attachments[attIdx]
 	content := att.Data
 	if len(content) == 0 && att.AttachmentID != "" {
-		aid, err := bson.ObjectIDFromHex(att.AttachmentID)
-		if err == nil {
-			var stored models.Attachment
-			if err := h.db.Attachments().FindOne(r.Context(), bson.M{"_id": aid}).Decode(&stored); err == nil {
-				if att.Filename == "" {
-					att.Filename = stored.Filename
-				}
-				if att.ContentType == "" {
-					att.ContentType = stored.ContentType
-				}
-				content = stored.Data
+		if stored, err := h.findTicketAttachment(r.Context(), ticket.ID, att.AttachmentID); err == nil {
+			if att.Filename == "" {
+				att.Filename = stored.Filename
 			}
+			if att.ContentType == "" {
+				att.ContentType = stored.ContentType
+			}
+			content = stored.Data
 		}
 	}
 	if len(content) == 0 {

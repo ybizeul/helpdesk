@@ -38,9 +38,21 @@ func decodeHeader(s string) string {
 	dec := &mime.WordDecoder{CharsetReader: charsetReader}
 	decoded, err := dec.DecodeHeader(s)
 	if err != nil {
-		return textutil.ToValidUTF8(s)
+		return headerLine(textutil.ToValidUTF8(s))
 	}
-	return textutil.ToValidUTF8(decoded)
+	return headerLine(textutil.ToValidUTF8(decoded))
+}
+
+// headerLine replaces control characters with spaces. Encoded-words can decode
+// to CR or LF, and such a value written back into an outgoing header would end
+// it and start new headers chosen by the sender of the original mail.
+func headerLine(s string) string {
+	return strings.Map(func(r rune) rune {
+		if (r < 0x20 && r != '\t') || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, s)
 }
 
 type Attachment struct {

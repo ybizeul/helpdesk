@@ -320,16 +320,12 @@ type exportIndexEntry struct {
 }
 
 // attachmentBytes returns the content and the metadata of a stored attachment.
-func (h *handlers) attachmentBytes(ctx context.Context, att models.MessageAttachment) ([]byte, string, bool) {
+func (h *handlers) attachmentBytes(ctx context.Context, ticketID string, att models.MessageAttachment) ([]byte, string, bool) {
 	if len(att.Data) > 0 {
 		return att.Data, att.Filename, true
 	}
-	aid, err := bson.ObjectIDFromHex(att.AttachmentID)
-	if err != nil {
-		return nil, "", false
-	}
-	var stored models.Attachment
-	if err := h.db.Attachments().FindOne(ctx, bson.M{"_id": aid}).Decode(&stored); err != nil || len(stored.Data) == 0 {
+	stored, err := h.findTicketAttachment(ctx, ticketID, att.AttachmentID)
+	if err != nil || len(stored.Data) == 0 {
 		return nil, "", false
 	}
 	name := att.Filename
@@ -366,7 +362,7 @@ func (h *handlers) writeCustomerCase(ctx context.Context, zw *zip.Writer, folder
 			}
 		}
 		for j, att := range m.Attachments {
-			data, name, ok := h.attachmentBytes(ctx, att)
+			data, name, ok := h.attachmentBytes(ctx, t.ID, att)
 			if !ok {
 				continue
 			}

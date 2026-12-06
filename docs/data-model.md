@@ -66,7 +66,7 @@ The text index is built at start-up on a best-effort basis. If it cannot be buil
 
 | Field | Notes |
 | --- | --- |
-| `ticket_id`, `message_id` | The case, and the `Message-ID` of the message. |
+| `ticket_id`, `message_id` | The case, and the `Message-ID` of the message. Downloads, re-sends and exports only use a file whose `ticket_id` is the case it is reached from. |
 | `filename`, `content_type`, `size` | |
 | `data` | The file, as binary. |
 | `created_at` | |
