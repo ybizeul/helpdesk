@@ -50,14 +50,6 @@ func main() {
 		os.Exit(1)
 	}
 
-	if err := db.ReparseRawEmails(ctx); err != nil {
-		slog.Error("failed to reparse raw emails", "error", err)
-		os.Exit(1)
-	}
-	if err := db.ForceReparseRawEmails(ctx); err != nil {
-		slog.Error("failed to force reparse raw emails", "error", err)
-		os.Exit(1)
-	}
 	if err := db.BackfillRequesterNames(ctx); err != nil {
 		slog.Error("failed to backfill requester names", "error", err)
 		os.Exit(1)

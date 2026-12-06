@@ -96,7 +96,7 @@ spec:
             initialDelaySeconds: 30
 ```
 
-Give the probes some room. Helpdesk does not listen until its start-up steps are over, and they read every stored email, so on a large database the start can take minutes. Use a `startupProbe`, or a long `initialDelaySeconds`. See [Architecture](../architecture#startup).
+Give the probes some room. Helpdesk does not listen until its start-up steps are over, which can take a little longer on a large database. Use a `startupProbe`, or a short `initialDelaySeconds`. See [Architecture](../architecture#startup).
 
 ## Run a single instance
 

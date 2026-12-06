@@ -48,13 +48,13 @@ Before it listens, the server goes through these steps, in this order. A failure
 1. **Connect** to MongoDB. It gives up after 10 seconds.
 2. **Create the case number counter** at 999, if it does not exist, so that the first case is `#1000`.
 3. **Number old cases** that have no number, oldest first.
-4. **Parse again the messages whose text is empty**, from the stored original email. This repairs old character-set problems.
-5. **Parse again every stored original email**, and update the text, HTML, Cc, attachments and thread topic of the messages where the result differs. This runs at every start, so the start takes longer as the database grows.
-6. **Fill in requester names** that are empty, from the `From` header of the first message.
-7. **Repair text that is not valid UTF-8**, which MongoDB cannot index. It is done once, and recorded in the settings document. A failure is logged, and does not stop the start.
-8. **Create the indexes**. The search index is built last, and a failure is logged without stopping the start.
-9. **Make sure an admin exists**. On an empty database, it creates `admin@localhost` with `INIT_PASSWORD`, or with a random password that is not shown. When `INIT_PASSWORD` is set, it sets the password of the first admin.
-10. **Run migrations**: rename the old status `open` to `active`, and, if there is no mailbox, create the **Default** mailbox from the old settings, and attach existing cases and users to it.
+4. **Fill in requester names** that are empty, from the `From` header of the first message.
+5. **Repair text that is not valid UTF-8**, which MongoDB cannot index. It is done once, and recorded in the settings document. A failure is logged, and does not stop the start.
+6. **Create the indexes**. The search index is built last, and a failure is logged without stopping the start.
+7. **Make sure an admin exists**. On an empty database, it creates `admin@localhost` with `INIT_PASSWORD`, or with a random password that is not shown. When `INIT_PASSWORD` is set, it sets the password of the first admin.
+8. **Run migrations**: rename the old status `open` to `active`, and, if there is no mailbox, create the **Default** mailbox from the old settings, and attach existing cases and users to it.
+
+Stored emails are not parsed again at start. An admin can do it on demand with **Re-parse all emails** in **Settings**, **Tools**.
 
 Then the HTTP server starts, and the poller. On `SIGINT` or `SIGTERM`, the poller stops, and the server finishes the requests in progress, for up to 10 seconds.
 

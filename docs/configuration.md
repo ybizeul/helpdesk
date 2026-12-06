@@ -11,7 +11,7 @@ Helpdesk has two kinds of settings. A handful of **environment variables** say h
 | `LISTEN_ADDR` | `:8080` | Address and port the server listens on. |
 | `JWT_SECRET` | random at each start | Key that signs session tokens. **Set it**, to keep people signed in across restarts. Changing it signs everybody out. |
 | `INIT_PASSWORD` | none | Password of the first admin. Used when the first admin is created, and, while it stays set, **applied again at every start**. Remove it once you can sign in. See [Installation](./guide/installation#run-with-docker). |
-| `DEBUG` | none | Any value turns it on. Logs the groups sent by the OIDC provider, and shows a **Tools** tab in the settings, with a button that parses all stored emails again. Do not leave it on in production. |
+| `DEBUG` | none | Any value turns it on. Logs the groups sent by the OIDC provider. Do not leave it on in production. |
 
 The server reads nothing else from the environment: there are no variables for mail, single sign-on or notifications.
 
@@ -38,7 +38,7 @@ Admins configure Helpdesk in **Settings**. The top part, **Global**, has tabs. M
 | **Notifications** | **Pushover API token**: the application token for all users. | [Notifications](./guide/notifications#pushover) |
 | **OIDC** | Single sign-on: endpoint, client id and secret, **Admin Group Name**, and the option to turn off password sign-in. Shows the **Callback URL**. | [Sign-in, OIDC and passkeys](./guide/authentication) |
 | **Hupload** | Website URL, API key and share message. | [Hupload](./guide/hupload) |
-| **Tools** | Only when `DEBUG` is set. | |
+| **Tools** | **Re-parse all emails**: reads the stored original emails of all cases again, and rebuilds their text, HTML, attachments and thread topic. Not done at start. | |
 
 ### Mailboxes
 

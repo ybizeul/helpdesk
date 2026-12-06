@@ -137,4 +137,3 @@ Helpdesk adjusts old data when it starts. See [Architecture](./architecture#star
 - `open` becomes `active` for old cases.
 - Instances from before mailboxes existed get a **Default** mailbox, holding the old email settings, and every case and user is attached to it.
 - Cases without a number get one, in order of creation.
-- Messages with a stored original email are parsed again, to repair text and attachments.

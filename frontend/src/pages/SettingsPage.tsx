@@ -152,7 +152,7 @@ export function SettingsPage({ onSiteNameChange, mailboxes: propMailboxes = [], 
               <Tabs.Tab value="notifications">Notifications</Tabs.Tab>
               <Tabs.Tab value="auth">OIDC</Tabs.Tab>
               <Tabs.Tab value="hupload">Hupload</Tabs.Tab>
-              {settings?.debug && <Tabs.Tab value="tools">Tools</Tabs.Tab>}
+              <Tabs.Tab value="tools">Tools</Tabs.Tab>
             </Tabs.List>
 
             <Tabs.Panel value="general" pt="md">
@@ -259,32 +259,30 @@ export function SettingsPage({ onSiteNameChange, mailboxes: propMailboxes = [], 
               </Stack>
             </Tabs.Panel>
 
-            {settings?.debug && (
-              <Tabs.Panel value="tools" pt="md">
-                <Stack maw={500}>
-                  <Text size="sm" c="dimmed">Debug tools (visible because DEBUG environment variable is set).</Text>
-                  <Button
-                    variant="light"
-                    onClick={async () => {
-                      setToolResponse(null)
-                      try {
-                        const result = await api.email.reparse()
-                        setToolResponse(JSON.stringify(result, null, 2))
-                        notifications.show({ title: 'Re-parse complete', message: 'All emails have been re-parsed', color: 'green' })
-                      } catch (e: any) {
-                        setToolResponse(e.message)
-                        notifications.show({ title: 'Re-parse failed', message: e.message, color: 'red' })
-                      }
-                    }}
-                  >
-                    Re-parse all emails
-                  </Button>
-                  {toolResponse !== null && (
-                    <Code block style={{ maxHeight: 300, overflow: 'auto' }}>{toolResponse}</Code>
-                  )}
-                </Stack>
-              </Tabs.Panel>
-            )}
+            <Tabs.Panel value="tools" pt="md">
+              <Stack maw={500}>
+                <Text size="sm" c="dimmed">Rebuilds the text, HTML, attachments and thread topic of every case from its stored original emails. It can take a while on a large database.</Text>
+                <Button
+                  variant="light"
+                  onClick={async () => {
+                    setToolResponse(null)
+                    try {
+                      const result = await api.email.reparse()
+                      setToolResponse(JSON.stringify(result, null, 2))
+                      notifications.show({ title: 'Re-parse complete', message: 'All emails have been re-parsed', color: 'green' })
+                    } catch (e: any) {
+                      setToolResponse(e.message)
+                      notifications.show({ title: 'Re-parse failed', message: e.message, color: 'red' })
+                    }
+                  }}
+                >
+                  Re-parse all emails
+                </Button>
+                {toolResponse !== null && (
+                  <Code block style={{ maxHeight: 300, overflow: 'auto' }}>{toolResponse}</Code>
+                )}
+              </Stack>
+            </Tabs.Panel>
           </Tabs>
       </Paper>
 
