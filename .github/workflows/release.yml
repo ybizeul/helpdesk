@@ -53,6 +53,10 @@ jobs:
             echo "tag=dev" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Compute version
+        id: version
+        run: echo "version=$(./scripts/version.sh)" >> "$GITHUB_OUTPUT"
+
       - name: Run GoReleaser (tag)
         if: startsWith(github.ref, 'refs/tags/')
         uses: goreleaser/goreleaser-action@v6
@@ -62,6 +66,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DOCKER_TAG: ${{ steps.docker-tag.outputs.tag }}
+          HELPDESK_VERSION: ${{ steps.version.outputs.version }}
 
       - name: Run GoReleaser (branch snapshot)
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
@@ -72,6 +77,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DOCKER_TAG: ${{ steps.docker-tag.outputs.tag }}
+          HELPDESK_VERSION: ${{ steps.version.outputs.version }}
 
       - name: Push Docker image (branch snapshot)
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}

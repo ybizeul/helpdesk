@@ -9,7 +9,7 @@ run = "npm run dev"
 [tasks.back]
 description = "Run Go backend"
 dir = "backend"
-run = "set -a && source ../.env && set +a && go run ./cmd/helpdesk"
+run = "set -a && source ../.env && set +a && go run -ldflags \"-X github.com/helpdesk/backend/internal/version.Version=$(../scripts/version.sh)\" ./cmd/helpdesk"
 
 [tasks.dev]
 description = "Run frontend + backend"
@@ -21,11 +21,11 @@ run = "docker run --rm --name helpdesk-mongo -p 27017:27017 -v $PWD/local/mongo:
 
 [tasks.release]
 description = "Build and publish with GoReleaser"
-run = "goreleaser release --clean"
+run = "HELPDESK_VERSION=$(./scripts/version.sh) goreleaser release --clean"
 
 [tasks.release-snapshot]
 description = "Local GoReleaser build (no publish)"
-run = "GITHUB_REPOSITORY_OWNER=local goreleaser release --snapshot --clean"
+run = "GITHUB_REPOSITORY_OWNER=local HELPDESK_VERSION=$(./scripts/version.sh) goreleaser release --snapshot --clean"
 
 [tasks.build-frontend]
 description = "Build frontend into Go embed directory"

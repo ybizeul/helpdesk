@@ -15,6 +15,7 @@ import (
 	"github.com/helpdesk/backend/internal/models"
 	"github.com/helpdesk/backend/internal/notify"
 	"github.com/helpdesk/backend/internal/store"
+	"github.com/helpdesk/backend/internal/version"
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
@@ -123,7 +124,7 @@ func main() {
 	}
 
 	go func() {
-		slog.Info("server starting", "addr", listenAddr)
+		slog.Info("server starting", "addr", listenAddr, "version", version.Get())
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			slog.Error("server error", "error", err)
 			os.Exit(1)

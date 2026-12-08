@@ -16,6 +16,8 @@ builds:
     binary: helpdesk
     env:
       - CGO_ENABLED=0
+    ldflags:
+      - -s -w -X github.com/helpdesk/backend/internal/version.Version={{ envOrDefault "HELPDESK_VERSION" .Version }}
     goos:
       - linux
       - darwin

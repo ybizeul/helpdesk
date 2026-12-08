@@ -163,7 +163,12 @@ export function SettingsPage({ onSiteNameChange, mailboxes: propMailboxes = [], 
 
   return (
     <>
-      <Title order={2} mb="lg">Settings</Title>
+      <Group justify="space-between" align="baseline" mb="lg">
+        <Title order={2}>Settings</Title>
+        {settings.version && (
+          <Text size="sm" c="dimmed">Version {settings.version}</Text>
+        )}
+      </Group>
 
       {/* ── Global Settings ── */}
       <Paper withBorder p="md" mb="xl">

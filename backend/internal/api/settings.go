@@ -10,6 +10,7 @@ import (
 
 	"github.com/helpdesk/backend/internal/models"
 	"github.com/helpdesk/backend/internal/store"
+	"github.com/helpdesk/backend/internal/version"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
@@ -118,6 +119,7 @@ func (h *handlers) getSettings(w http.ResponseWriter, r *http.Request) {
 		"retention":          s.Retention,
 		"updated_at":         s.UpdatedAt,
 		"debug":              os.Getenv("DEBUG") != "",
+		"version":            version.Get(),
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
