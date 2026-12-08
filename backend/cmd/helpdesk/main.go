@@ -27,6 +27,10 @@ func main() {
 	listenAddr := envOr("LISTEN_ADDR", ":8080")
 
 	api.InitJWTSecret(os.Getenv("JWT_SECRET"))
+	if err := api.InitTrustedProxies(os.LookupEnv("TRUSTED_PROXIES")); err != nil {
+		slog.Error("invalid TRUSTED_PROXIES", "error", err)
+		os.Exit(1)
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -50,14 +54,6 @@ func main() {
 		os.Exit(1)
 	}
 
-	if err := db.ReparseRawEmails(ctx); err != nil {
-		slog.Error("failed to reparse raw emails", "error", err)
-		os.Exit(1)
-	}
-	if err := db.ForceReparseRawEmails(ctx); err != nil {
-		slog.Error("failed to force reparse raw emails", "error", err)
-		os.Exit(1)
-	}
 	if err := db.BackfillRequesterNames(ctx); err != nil {
 		slog.Error("failed to backfill requester names", "error", err)
 		os.Exit(1)
@@ -92,6 +88,20 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Without it some older attachments cannot be downloaded, but the server
+	// still works, and the backfill is retried on the next start.
+	backfillCtx, cancelBackfill := context.WithTimeout(context.Background(), 5*time.Minute)
+	if err := db.BackfillAttachmentTicketIDs(backfillCtx); err != nil {
+		slog.Error("failed to assign attachments to their cases", "error", err)
+	}
+	if err := db.ResetGuessableOIDCPasswords(backfillCtx); err != nil {
+		slog.Error("failed to replace guessable single sign-on passwords; retrying at next start", "error", err)
+	}
+	if err := db.BackfillClosedAt(backfillCtx); err != nil {
+		slog.Error("failed to backfill closed_at on closed cases", "error", err)
+	}
+	cancelBackfill()
+
 	apiRouter := api.NewRouter(db)
 	frontend := frontendHandler()
 
@@ -124,11 +134,16 @@ func main() {
 	stopPoller := make(chan struct{})
 	go pollEmails(db, stopPoller)
 
+	// Start background retention worker
+	stopRetention := make(chan struct{})
+	go runRetention(db, stopRetention)
+
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
 
 	close(stopPoller)
+	close(stopRetention)
 	slog.Info("shutting down server")
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer shutdownCancel()
@@ -199,6 +214,33 @@ func pollEmails(db *store.DB, stop <-chan struct{}) {
 		case <-stop:
 			return
 		case <-time.After(minInterval):
+		}
+	}
+}
+
+func runRetention(db *store.DB, stop <-chan struct{}) {
+	const retentionInterval = time.Hour
+
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+		result, err := api.RunRetention(ctx, db, time.Now())
+		cancel()
+		if err != nil {
+			slog.Error("retention sweep failed", "error", err)
+		} else if result.Deleted > 0 || result.Failed > 0 {
+			slog.Info("retention sweep finished",
+				"days", result.Days,
+				"matched", result.Matched,
+				"deleted", result.Deleted,
+				"mail_purged", result.MailPurged,
+				"failed", result.Failed,
+			)
+		}
+
+		select {
+		case <-stop:
+			return
+		case <-time.After(retentionInterval):
 		}
 	}
 }

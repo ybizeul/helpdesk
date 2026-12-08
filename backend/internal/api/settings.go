@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -43,24 +42,7 @@ func cleanupLoginRates(now time.Time) {
 
 func loginRateKey(r *http.Request, email string) string {
 	email = strings.ToLower(strings.TrimSpace(email))
-	ip := strings.TrimSpace(r.Header.Get("X-Forwarded-For"))
-	if ip != "" {
-		if i := strings.Index(ip, ","); i >= 0 {
-			ip = strings.TrimSpace(ip[:i])
-		}
-	}
-	if ip == "" {
-		ip = strings.TrimSpace(r.Header.Get("X-Real-IP"))
-	}
-	if ip == "" {
-		host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
-		if err == nil {
-			ip = host
-		} else {
-			ip = strings.TrimSpace(r.RemoteAddr)
-		}
-	}
-	return email + "|" + ip
+	return email + "|" + clientIP(r)
 }
 
 func loginAllowed(key string, now time.Time) bool {
@@ -133,6 +115,7 @@ func (h *handlers) getSettings(w http.ResponseWriter, r *http.Request) {
 		"llm":                s.LLM,
 		"hupload":            s.Hupload,
 		"auth":               s.Auth,
+		"retention":          s.Retention,
 		"updated_at":         s.UpdatedAt,
 		"debug":              os.Getenv("DEBUG") != "",
 	}
@@ -190,6 +173,39 @@ func (h *handlers) updateAuthSettings(w http.ResponseWriter, r *http.Request) {
 	_, err := h.db.Settings().UpdateOne(ctx,
 		bson.M{"_id": "global"},
 		bson.M{"$set": bson.M{"auth": auth, "updated_at": time.Now()}},
+		options.UpdateOne().SetUpsert(true),
+	)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "DB_ERROR", err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *handlers) updateRetentionSettings(w http.ResponseWriter, r *http.Request) {
+	if !requireAdmin(r) {
+		writeError(w, http.StatusForbidden, "FORBIDDEN", "admin role required")
+		return
+	}
+
+	ctx := r.Context()
+
+	var retention models.RetentionSettings
+	if err := readJSON(r, &retention); err != nil {
+		writeError(w, http.StatusBadRequest, "INVALID_JSON", err.Error())
+		return
+	}
+	if retention.Enabled && retention.Days < 1 {
+		writeError(w, http.StatusBadRequest, "RETENTION_INVALID_DAYS", "days must be at least 1 when retention is enabled")
+		return
+	}
+	if retention.Days < 0 {
+		retention.Days = 0
+	}
+
+	_, err := h.db.Settings().UpdateOne(ctx,
+		bson.M{"_id": "global"},
+		bson.M{"$set": bson.M{"retention": retention, "updated_at": time.Now()}},
 		options.UpdateOne().SetUpsert(true),
 	)
 	if err != nil {

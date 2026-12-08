@@ -96,7 +96,7 @@ If you want to change Helpdesk itself, see the [development guide](../developmen
 
 ## What happens at startup
 
-Each time the server starts, it connects to MongoDB, makes sure the ticket counter exists, repairs a few kinds of stored data, creates its indexes, makes sure an admin exists, and applies one-time migrations. Only then does it start serving, and begin polling mailboxes. The server does not answer until these steps are over, and one of them reads the stored original email of every message, so **the start gets slower as the database grows**. See [Architecture](../architecture#startup) for the list.
+Each time the server starts, it connects to MongoDB, makes sure the ticket counter exists, repairs a few kinds of stored data, creates its indexes, makes sure an admin exists, and applies one-time migrations. Only then does it start serving, and begin polling mailboxes. The server does not answer until these steps are over, and the start is quick. Stored emails are not parsed again at start: an admin can do it from **Settings**, **Tools**. See [Architecture](../architecture#startup) for the list.
 
 ## Next
 

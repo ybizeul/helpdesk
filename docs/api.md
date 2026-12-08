@@ -55,9 +55,9 @@ In the API, a case is a **ticket**. Statuses are `unassigned`, `active`, `waitin
 | Route | Description |
 | --- | --- |
 | `GET /tickets` | List cases. See the query parameters below. |
-| `POST /tickets` | Create a case. Returns `201` with the case. |
+| `POST /tickets` | Create a case from `subject` (required), `mailbox_id`, `requester`, `priority` (default `normal`) and `tags`. Other fields, messages included, are ignored: send the first message with `POST /tickets/{id}/reply`. Returns `201` with the case. |
 | `GET /tickets/{id}` | One case, with its messages. Marks it as read. `{id}` is the case id, **or the case number**, for example `/tickets/1042`. |
-| `PUT /tickets/{id}` | Change fields of the case. Protected fields are ignored: `id`, `number`, `mailbox_id`, `messages`, `owner_id`, `created_at`, thread and Hupload fields. |
+| `PUT /tickets/{id}` | Change `subject`, `status`, `priority`, `tags` or `requester`. Other fields are ignored. `400 INVALID_UPDATE` for an empty subject or an unknown status or priority. |
 | `DELETE /tickets/{id}` | **Admin.** Delete the case and move its source emails to the Deleted folder. |
 | `POST /tickets/{id}/reply` | Reply to the requester. |
 | `POST /tickets/{id}/note` | Add a private note. |
@@ -107,6 +107,8 @@ Without `q`, cases are sorted by status (`unassigned`, `active`, `waiting`, `clo
 ```json
 { "body": "Plain text version", "html": "<p>HTML version</p>" }
 ```
+
+To attach files, send `multipart/form-data` instead: the JSON above in a `message` field, and each file in a repeated `files` field. Limits: 10 files, 10 MB each, 20 MB in total (`413 ATTACHMENT_TOO_LARGE` or `ATTACHMENTS_TOO_LARGE`, or `400 TOO_MANY_ATTACHMENTS`). The files are stored in the `attachments` collection and listed in the message's `attachments`, and the email is sent as `multipart/mixed`. An `attachments` list in the JSON itself is ignored.
 
 The message is added to the case, the status becomes `waiting`, and the caller becomes the owner. If the mailbox has an SMTP host, the email is sent at once. Returns `201` with the message. A refusal from the SMTP server does not fail the call: the message is kept, and its `send_error` field holds the reason. Use `retry-send` with `{"message_index": 3}` to try again. It returns `{"status":"sent"}`, or `502 SEND_FAILED`.
 
@@ -189,6 +191,7 @@ The `email` object has `imap_host`, `imap_port`, `imap_tls`, `imap_user`, `imap_
 | `PUT /settings/general` | **Admin.** `{"site_name": "...", "website_url": "..."}`. |
 | `PUT /settings/notifications` | **Admin.** `{"pushover_app_token": "..."}`. Empty removes it. |
 | `PUT /settings/hupload` | **Admin.** `{"website_url", "api_key", "share_message"}`. |
+| `PUT /settings/retention` | **Admin.** `{"enabled": true, "days": 90}`. `days` must be at least 1 when enabled, or `400 RETENTION_INVALID_DAYS`. See [Case retention](./guide/retention). |
 | `PUT /settings/auth` | **Admin.** OIDC settings: `oidc_enabled`, `disable_local_login`, `oidc_issuer`, `oidc_client_id`, `oidc_client_secret`, `oidc_admin_group`. |
 | `GET /settings/auth/oidc-callback` | **Admin.** `{"callback_endpoint": "..."}`, the redirect URI to register. |
 | `PUT /settings/llm` | **Admin.** Stores LLM settings. Reserved: the web app does not use them yet. |
@@ -224,11 +227,24 @@ The `email` object has `imap_host`, `imap_port`, `imap_tls`, `imap_user`, `imap_
 | `POST /auth/passkeys/login/begin` | No sign-in. Returns `session_id` and `options`. |
 | `POST /auth/passkeys/login/finish` | No sign-in. Body: `session_id`, `response`. Returns the same as `login`. |
 
+## Customer data
+
+All of these are **admin** only. They find a customer by email address, in the requester of a case and in the `From`, `To` and `Cc` of its messages. See [Customer data](./guide/customer-data) for what is covered.
+
+| Route | Description |
+| --- | --- |
+| `GET /customers?email=alice@example.com` | The cases held about the address. Returns `requester` and `participant` totals (`cases`, `messages`, `attachments`), and `cases`: for each, `id`, `number`, `subject`, `status`, `role` (`requester` or `participant`), `messages`, `private_notes`, `attachments`. `400 INVALID_EMAIL` for an address that does not parse. |
+| `GET /customers/export?email=alice@example.com` | A ZIP archive: `index.json`, and for each case a folder `cases/<number>/` with `case.json`, `emails/*.eml` (the original emails) and `attachments/*`. For a case the customer started, all messages; for a case that only mentions them, only the messages that name the address. Private notes are included, unless you add `include_private=false`. |
+| `POST /customers/erase` | Erase the cases the customer started. Body: `email`, `mode` (`delete`, the default, or `anonymize`), `purge_mail` (`true` to also delete the emails from the IMAP inbox, Deleted and Sent folders, before anything else; `false`, the default, only moves them to the Deleted folder) and `dry_run` (`true` to count only). Returns `cases`, `messages`, `attachments`, `deleted`, `anonymized`, `failed`, `mail_messages`, `mail_purged`, `mail_skipped` (mailboxes without IMAP settings) and `not_erased`, the cases that only mention the address and were left alone. With `purge_mail`, `502 MAIL_PURGE_FAILED` means the mail server could not be cleaned and nothing was erased: repeat the call once fixed. |
+
+`mail_purged` is the number of messages removed, which can be higher than the number of emails received, since replies are also deleted from the Sent folder. Every export and every erasure adds an entry to the [`audit_log`](./data-model#audit-log).
+
 ## Maintenance
 
 | Route | Description |
 | --- | --- |
 | `GET /email/status` | Always `{"status": "not_configured"}`. Kept for old clients. |
 | `POST /email/reparse` | **Admin.** Re-read the stored original emails of all cases and rebuild their text, HTML and attachments. Returns `{"updated": 3}`, the number of cases changed. |
+| `POST /attachments/cleanup` | **Admin.** Delete the files in the `attachments` collection that no message refers to, such as the files left by cases deleted in older versions. Files less than an hour old are skipped. With `?dry_run=true` nothing is deleted. Returns `{"orphans": 4, "bytes": 81920, "deleted": 4, "dry_run": false}`. |
 
 The two health routes, `/livez` and `/readyz`, are not part of the API in the single binary. See [Health checks](./guide/deployment#health).

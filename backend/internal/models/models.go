@@ -78,6 +78,28 @@ type Ticket struct {
 	Unread        bool           `bson:"unread" json:"unread"`
 	CreatedAt     time.Time      `bson:"created_at" json:"created_at"`
 	UpdatedAt     time.Time      `bson:"updated_at" json:"updated_at"`
+	ClosedAt      *time.Time     `bson:"closed_at,omitempty" json:"closed_at,omitempty"`
+	// ErasedAt is set when the customer's data was removed from the case but
+	// the case itself was kept for statistics.
+	ErasedAt *time.Time `bson:"erased_at,omitempty" json:"erased_at,omitempty"`
+}
+
+// AuditEntry records an export or an erasure of a customer's data. It holds no
+// content: the customer is identified by a hash of the email address only.
+type AuditEntry struct {
+	ID           string    `bson:"_id,omitempty" json:"id"`
+	At           time.Time `bson:"at" json:"at"`
+	ActorID      string    `bson:"actor_id" json:"actor_id"`
+	ActorName    string    `bson:"actor_name" json:"actor_name"`
+	Action       string    `bson:"action" json:"action"`
+	Mode         string    `bson:"mode,omitempty" json:"mode,omitempty"`
+	SubjectHash  string    `bson:"subject_hash" json:"subject_hash"`
+	Cases        int       `bson:"cases" json:"cases"`
+	Messages     int       `bson:"messages" json:"messages"`
+	Attachments  int       `bson:"attachments" json:"attachments"`
+	MailPurged   int       `bson:"mail_purged,omitempty" json:"mail_purged,omitempty"`
+	SkippedCases int       `bson:"skipped_cases,omitempty" json:"skipped_cases,omitempty"`
+	Failed       int       `bson:"failed,omitempty" json:"failed,omitempty"`
 }
 
 type User struct {
@@ -165,15 +187,21 @@ type AuthSettings struct {
 	GroupRoleMappings map[string]string `bson:"group_role_mappings,omitempty" json:"group_role_mappings,omitempty"`
 }
 
+type RetentionSettings struct {
+	Enabled bool `bson:"enabled" json:"enabled"`
+	Days    int  `bson:"days" json:"days"`
+}
+
 type Settings struct {
-	ID               string          `bson:"_id" json:"id"`
-	SiteName         string          `bson:"site_name,omitempty" json:"site_name,omitempty"`
-	WebsiteURL       string          `bson:"website_url,omitempty" json:"website_url,omitempty"`
-	PushoverAppToken string          `bson:"pushover_app_token,omitempty" json:"pushover_app_token,omitempty"`
-	LLM              LLMSettings     `bson:"llm" json:"llm"`
-	Hupload          HuploadSettings `bson:"hupload" json:"hupload"`
-	Auth             AuthSettings    `bson:"auth" json:"auth"`
-	UpdatedAt        time.Time       `bson:"updated_at" json:"updated_at"`
+	ID               string            `bson:"_id" json:"id"`
+	SiteName         string            `bson:"site_name,omitempty" json:"site_name,omitempty"`
+	WebsiteURL       string            `bson:"website_url,omitempty" json:"website_url,omitempty"`
+	PushoverAppToken string            `bson:"pushover_app_token,omitempty" json:"pushover_app_token,omitempty"`
+	LLM              LLMSettings       `bson:"llm" json:"llm"`
+	Hupload          HuploadSettings   `bson:"hupload" json:"hupload"`
+	Auth             AuthSettings      `bson:"auth" json:"auth"`
+	Retention        RetentionSettings `bson:"retention" json:"retention"`
+	UpdatedAt        time.Time         `bson:"updated_at" json:"updated_at"`
 }
 
 type Mailbox struct {

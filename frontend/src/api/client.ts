@@ -7,7 +7,8 @@ export function setAuthToken(token: string | null) {
 }
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  // For FormData the browser sets the multipart Content-Type (with its boundary).
+  const headers: Record<string, string> = options?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }
   if (authToken) headers['Authorization'] = `Bearer ${authToken}`
   const res = await fetch(`${API_BASE}${path}`, {
     headers,
@@ -41,6 +42,48 @@ async function requestWithout401Reload<T>(path: string, options?: RequestInit): 
   return res.json()
 }
 
+export interface CustomerCase {
+  id: string
+  number: number
+  subject: string
+  mailbox_id?: string
+  status: string
+  role: 'requester' | 'participant'
+  messages: number
+  private_notes: number
+  attachments: number
+  erased?: boolean
+  created_at: string
+  updated_at: string
+}
+
+interface CustomerTotals { cases: number; messages: number; attachments: number }
+
+export interface CustomerLookup {
+  email: string
+  requester: CustomerTotals
+  participant: CustomerTotals
+  cases: CustomerCase[]
+}
+
+export interface CustomerErase {
+  email: string
+  mode: 'delete' | 'anonymize'
+  dry_run: boolean
+  cases: number
+  messages: number
+  attachments: number
+  deleted: number
+  anonymized: number
+  failed: number
+  purge_mail: boolean
+  mail_messages: number
+  mail_purged: number
+  mail_skipped: string[]
+  not_erased: Array<{ id: string; number: number; subject: string }>
+  note?: string
+}
+
 // Tickets
 export const api = {
   tickets: {
@@ -54,7 +97,13 @@ export const api = {
     delete: (id: string) => request<void>(`/tickets/${id}`, { method: 'DELETE' }),
     bulk: (ids: string[], action: string, extra?: Record<string, string>) => request<any>('/tickets/bulk', { method: 'POST', body: JSON.stringify({ ids, action, ...extra }) }),
     merge: (ids: string[]) => request<any>('/tickets/merge', { method: 'POST', body: JSON.stringify({ ids }) }),
-    reply: (id: string, msg: any) => request<any>(`/tickets/${id}/reply`, { method: 'POST', body: JSON.stringify(msg) }),
+    reply: (id: string, msg: any, files?: File[]) => {
+      if (!files?.length) return request<any>(`/tickets/${id}/reply`, { method: 'POST', body: JSON.stringify(msg) })
+      const form = new FormData()
+      form.append('message', JSON.stringify(msg))
+      for (const file of files) form.append('files', file, file.name)
+      return request<any>(`/tickets/${id}/reply`, { method: 'POST', body: form })
+    },
     createHuploadShare: (id: string) => request<{ share: string; share_url: string; reused: boolean }>(`/tickets/${id}/hupload/share`, { method: 'POST' }),
     listHuploadItems: (id: string) => request<{ share: string; share_url: string; items: Array<{ filename: string; size: number; uploaded_at: string; download_url: string }> }>(`/tickets/${id}/hupload/items`),
     note: (id: string, msg: { body: string; html: string }) => request<void>(`/tickets/${id}/note`, { method: 'POST', body: JSON.stringify(msg) }),
@@ -82,6 +131,7 @@ export const api = {
     updateLLM: (data: any) => request<void>('/settings/llm', { method: 'PUT', body: JSON.stringify(data) }),
     updateHupload: (data: { website_url: string; api_key: string; share_message?: string }) => request<void>('/settings/hupload', { method: 'PUT', body: JSON.stringify(data) }),
     updateAuth: (data: any) => request<void>('/settings/auth', { method: 'PUT', body: JSON.stringify(data) }),
+    updateRetention: (data: { enabled: boolean; days: number }) => request<void>('/settings/retention', { method: 'PUT', body: JSON.stringify(data) }),
   },
   mailboxes: {
     list: () => request<any[]>('/mailboxes'),
@@ -95,6 +145,43 @@ export const api = {
   },
   email: {
     reparse: () => request<any>('/email/reparse', { method: 'POST' }),
+  },
+  attachments: {
+    cleanup: (dryRun: boolean) =>
+      request<{ orphans: number; bytes: number; deleted: number; dry_run: boolean }>(
+        `/attachments/cleanup${dryRun ? '?dry_run=true' : ''}`,
+        { method: 'POST' },
+      ),
+  },
+  customers: {
+    lookup: (email: string) => request<CustomerLookup>(`/customers?${new URLSearchParams({ email })}`),
+    erase: (email: string, mode: 'delete' | 'anonymize', purgeMail: boolean, dryRun = false) =>
+      request<CustomerErase>('/customers/erase', { method: 'POST', body: JSON.stringify({ email, mode, purge_mail: purgeMail, dry_run: dryRun }) }),
+    // The archive needs the auth header, so it is fetched and saved as a file.
+    export: async (email: string, includePrivate: boolean) => {
+      const headers: Record<string, string> = {}
+      if (authToken) headers['Authorization'] = `Bearer ${authToken}`
+      const qs = new URLSearchParams({ email, include_private: String(includePrivate) })
+      const res = await fetch(`${API_BASE}/customers/export?${qs}`, { headers })
+      if (res.status === 401) {
+        localStorage.removeItem('token')
+        window.location.reload()
+        throw new Error('Session expired')
+      }
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}))
+        throw new Error(body?.error?.message || res.statusText)
+      }
+      const blob = await res.blob()
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `customer-export-${new Date().toISOString().slice(0, 10)}.zip`
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      URL.revokeObjectURL(url)
+    },
   },
   stats: () => request<any>('/stats'),
   login: (email: string, password: string) => request<any>('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }),

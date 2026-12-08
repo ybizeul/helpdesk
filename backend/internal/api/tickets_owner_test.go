@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http/httptest"
 	"reflect"
@@ -91,16 +92,52 @@ func TestOwnerAssignmentUpdate(t *testing.T) {
 	}
 }
 
-func TestRemoveProtectedTicketUpdates(t *testing.T) {
-	updates := map[string]any{
+func TestTicketUpdateFieldsIgnoresUnlistedFields(t *testing.T) {
+	now := time.Date(2026, time.December, 6, 12, 0, 0, 0, time.UTC)
+	var body ticketUpdateRequest
+	raw := `{
+		"subject": "  Allowed subject ",
 		"owner_id": "attacker-selected-owner",
-		"subject":  "Allowed subject",
+		"mailbox_id": "other-mailbox",
+		"messages.0.attachments": [{"attachment_id": "0123456789abcdef01234567"}],
+		"messages": []
+	}`
+	if err := json.Unmarshal([]byte(raw), &body); err != nil {
+		t.Fatal(err)
 	}
-	removeProtectedTicketUpdates(updates)
-	if _, ok := updates["owner_id"]; ok {
-		t.Fatal("owner_id was not removed from generic ticket updates")
+	got, err := ticketUpdateFields(body, now)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if updates["subject"] != "Allowed subject" {
-		t.Fatalf("subject = %v, want Allowed subject", updates["subject"])
+	want := bson.M{"subject": "Allowed subject", "updated_at": now}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ticketUpdateFields() = %#v, want %#v", got, want)
+	}
+}
+
+func TestTicketUpdateFieldsValidates(t *testing.T) {
+	now := time.Now()
+	empty := "  "
+	badStatus := models.TicketStatus("deleted")
+	badPriority := models.TicketPriority("asap")
+	for name, body := range map[string]ticketUpdateRequest{
+		"empty subject": {Subject: &empty},
+		"bad status":    {Status: &badStatus},
+		"bad priority":  {Priority: &badPriority},
+	} {
+		if _, err := ticketUpdateFields(body, now); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+
+	status := models.TicketStatusClosed
+	priority := models.PriorityHigh
+	got, err := ticketUpdateFields(ticketUpdateRequest{Status: &status, Priority: &priority, Tags: &[]string{"vip"}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := bson.M{"status": status, "priority": priority, "tags": []string{"vip"}, "updated_at": now}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ticketUpdateFields() = %#v, want %#v", got, want)
 	}
 }

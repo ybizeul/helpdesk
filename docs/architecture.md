@@ -48,13 +48,16 @@ Before it listens, the server goes through these steps, in this order. A failure
 1. **Connect** to MongoDB. It gives up after 10 seconds.
 2. **Create the case number counter** at 999, if it does not exist, so that the first case is `#1000`.
 3. **Number old cases** that have no number, oldest first.
-4. **Parse again the messages whose text is empty**, from the stored original email. This repairs old character-set problems.
-5. **Parse again every stored original email**, and update the text, HTML, Cc, attachments and thread topic of the messages where the result differs. This runs at every start, so the start takes longer as the database grows.
-6. **Fill in requester names** that are empty, from the `From` header of the first message.
-7. **Repair text that is not valid UTF-8**, which MongoDB cannot index. It is done once, and recorded in the settings document. A failure is logged, and does not stop the start.
-8. **Create the indexes**. The search index is built last, and a failure is logged without stopping the start.
-9. **Make sure an admin exists**. On an empty database, it creates `admin@localhost` with `INIT_PASSWORD`, or with a random password that is not shown. When `INIT_PASSWORD` is set, it sets the password of the first admin.
-10. **Run migrations**: rename the old status `open` to `active`, and, if there is no mailbox, create the **Default** mailbox from the old settings, and attach existing cases and users to it.
+4. **Fill in requester names** that are empty, from the `From` header of the first message.
+5. **Repair text that is not valid UTF-8**, which MongoDB cannot index. It is done once, and recorded in the settings document. A failure is logged, and does not stop the start.
+6. **Create the indexes**. The search index is built last, and a failure is logged without stopping the start.
+7. **Make sure an admin exists**. On an empty database, it creates `admin@localhost` with `INIT_PASSWORD`, or with a random password that is not shown. When `INIT_PASSWORD` is set, it sets the password of the first admin.
+8. **Run migrations**: rename the old status `open` to `active`, and, if there is no mailbox, create the **Default** mailbox from the old settings, and attach existing cases and users to it.
+9. **One-time repairs**, each recorded in the settings document once done. A failure is logged, does not stop the start, and is retried at the next start:
+   - give each attachment the `ticket_id` of the case that refers to it, when it has none or its case no longer exists. Downloads only serve files of the case they are asked from.
+   - replace the guessable password that older versions gave to accounts created by single sign-on with a random one.
+
+Stored emails are not parsed again at start. An admin can do it on demand with **Re-parse all emails** in **Settings**, **Tools**.
 
 Then the HTTP server starts, and the poller. On `SIGINT` or `SIGTERM`, the poller stops, and the server finishes the requests in progress, for up to 10 seconds.
 
@@ -70,9 +73,9 @@ Then the HTTP server starts, and the poller. On `SIGINT` or `SIGTERM`, the polle
 
 ## How a reply leaves
 
-1. The web app sends the text and the HTML of the reply to `POST /tickets/{id}/reply`.
+1. The web app sends the text and the HTML of the reply, and any attached files, to `POST /tickets/{id}/reply`.
 2. The server stores the message in the case, sets the status to `waiting` and the owner to the sender, then answers `201`.
-3. If the mailbox has an SMTP host, it builds the email with the subject `Re: [#1042] ...`, the threading headers `In-Reply-To`, `References`, `Thread-Topic` and `Thread-Index`, and a generated `Message-ID`. It sends it, and stores the `Message-ID` on the message.
+3. If the mailbox has an SMTP host, it builds the email with the subject `Re: [#1042] ...`, the threading headers `In-Reply-To`, `References`, `Thread-Topic` and `Thread-Index`, and a generated `Message-ID`. Attached files become MIME attachments, and are read back from the `attachments` collection when a message is sent again. It sends it, and stores the `Message-ID` on the message.
 4. If sending fails, the error is stored on the message as `send_error`. The web app shows it, with a retry button.
 5. A copy of the sent email is appended to the Sent folder of the mailbox, if one is set.
 

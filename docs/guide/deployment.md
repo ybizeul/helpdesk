@@ -16,7 +16,7 @@ Several features depend on knowing the address that people really use, so the pr
 | --- | --- |
 | `Host` | Builds the single sign-on callback address, and the passkey origin. |
 | `X-Forwarded-Proto` | `https`, so that the same addresses are built with `https`. |
-| `X-Forwarded-For` | Identifies the client for the [sign-in rate limit](./authentication#protection-against-guessing). Your proxy should **replace** the value sent by the client. |
+| `X-Forwarded-For` | Identifies the client for the [sign-in rate limit](./authentication#protection-against-guessing). Only read from proxies listed in [`TRUSTED_PROXIES`](../configuration#environment-variables), which by default means a proxy on the same host. If your proxy runs in another container or on another machine, add its address there. |
 
 ### nginx
 
@@ -96,7 +96,7 @@ spec:
             initialDelaySeconds: 30
 ```
 
-Give the probes some room. Helpdesk does not listen until its start-up steps are over, and they read every stored email, so on a large database the start can take minutes. Use a `startupProbe`, or a long `initialDelaySeconds`. See [Architecture](../architecture#startup).
+Give the probes some room. Helpdesk does not listen until its start-up steps are over, which can take a little longer on a large database. Use a `startupProbe`, or a short `initialDelaySeconds`. See [Architecture](../architecture#startup).
 
 ## Run a single instance
 

@@ -11,7 +11,7 @@ Start with the log. Helpdesk writes it to the standard output, so with Docker it
 | `server error` with `address already in use` | Another program uses the port. Change `LISTEN_ADDR`, for example `:9090`. |
 | `ticket search index not built` | Not fatal. See [Search does not find anything](#search-does-not-find-anything). |
 
-With a large database, the start can take a few minutes before the server answers, because Helpdesk reads every stored email first. See [Architecture](../architecture#startup).
+Helpdesk does not answer until its start-up steps are over. See [Architecture](../architecture#startup).
 
 ## I cannot sign in {#i-cannot-sign-in}
 

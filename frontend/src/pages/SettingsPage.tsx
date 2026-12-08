@@ -10,6 +10,7 @@ import Image from '@tiptap/extension-image'
 import Placeholder from '@tiptap/extension-placeholder'
 import { RichTextEditor } from '@mantine/tiptap'
 import { api } from '../api/client'
+import { CustomerDataPanel } from '../components/CustomerDataPanel'
 
 interface SettingsPageProps {
   onSiteNameChange?: (name: string) => void
@@ -55,7 +56,14 @@ export function SettingsPage({ onSiteNameChange, mailboxes: propMailboxes = [], 
     setLoadError(null)
 
     api.settings.get().then((s: any) => {
-      setSettings({ ...s, hupload: s?.hupload || {} })
+      setSettings({
+        ...s,
+        hupload: s?.hupload || {},
+        retention: {
+          enabled: s?.retention?.enabled ?? false,
+          days: s?.retention?.days || 90,
+        },
+      })
     }).catch((err: any) => {
       setLoadError(err?.message || 'Failed to load settings')
     }).finally(() => {
@@ -99,6 +107,17 @@ export function SettingsPage({ onSiteNameChange, mailboxes: propMailboxes = [], 
     }
   }
 
+  const saveRetention = async () => {
+    try {
+      const enabled = settings.retention?.enabled ?? false
+      const days = Number(settings.retention?.days) || 0
+      await api.settings.updateRetention({ enabled, days })
+      notifications.show({ title: 'Saved', message: 'Retention settings updated', color: 'green' })
+    } catch (e: any) {
+      notifications.show({ title: 'Error', message: e.message, color: 'red' })
+    }
+  }
+
   const createMailbox = async () => {
     if (!newMailboxName.trim()) return
     try {
@@ -137,6 +156,9 @@ export function SettingsPage({ onSiteNameChange, mailboxes: propMailboxes = [], 
   const updateHupload = (field: string, value: any) =>
     setSettings({ ...settings, hupload: { ...settings.hupload, [field]: value } })
 
+  const updateRetention = (field: string, value: any) =>
+    setSettings({ ...settings, retention: { ...settings.retention, [field]: value } })
+
   const callbackURL = oidcCallbackEndpoint ? new URL(oidcCallbackEndpoint, window.location.origin).toString() : ''
 
   return (
@@ -152,7 +174,8 @@ export function SettingsPage({ onSiteNameChange, mailboxes: propMailboxes = [], 
               <Tabs.Tab value="notifications">Notifications</Tabs.Tab>
               <Tabs.Tab value="auth">OIDC</Tabs.Tab>
               <Tabs.Tab value="hupload">Hupload</Tabs.Tab>
-              {settings?.debug && <Tabs.Tab value="tools">Tools</Tabs.Tab>}
+              <Tabs.Tab value="retention">Retention</Tabs.Tab>
+              <Tabs.Tab value="tools">Tools</Tabs.Tab>
             </Tabs.List>
 
             <Tabs.Panel value="general" pt="md">
@@ -259,32 +282,78 @@ export function SettingsPage({ onSiteNameChange, mailboxes: propMailboxes = [], 
               </Stack>
             </Tabs.Panel>
 
-            {settings?.debug && (
-              <Tabs.Panel value="tools" pt="md">
-                <Stack maw={500}>
-                  <Text size="sm" c="dimmed">Debug tools (visible because DEBUG environment variable is set).</Text>
-                  <Button
-                    variant="light"
-                    onClick={async () => {
-                      setToolResponse(null)
-                      try {
-                        const result = await api.email.reparse()
-                        setToolResponse(JSON.stringify(result, null, 2))
-                        notifications.show({ title: 'Re-parse complete', message: 'All emails have been re-parsed', color: 'green' })
-                      } catch (e: any) {
-                        setToolResponse(e.message)
-                        notifications.show({ title: 'Re-parse failed', message: e.message, color: 'red' })
+            <Tabs.Panel value="retention" pt="md">
+              <Stack maw={500}>
+                <Switch
+                  label="Enable case retention"
+                  description="When disabled, closed cases are kept forever. When enabled, closed cases and their messages on mail servers are permanently deleted after the configured number of days. Reopening a case resets the timer."
+                  checked={settings.retention?.enabled ?? false}
+                  onChange={(e) => updateRetention('enabled', e.currentTarget.checked)}
+                />
+                <NumberInput
+                  label="Delete closed cases after (days)"
+                  description="Number of days a case remains closed before it is permanently deleted."
+                  min={1}
+                  allowDecimal={false}
+                  disabled={!(settings.retention?.enabled ?? false)}
+                  value={settings.retention?.days ?? 90}
+                  onChange={(v) => updateRetention('days', typeof v === 'number' ? v : Number(v) || 0)}
+                />
+                <Group><Button onClick={saveRetention}>Save Retention Settings</Button></Group>
+              </Stack>
+            </Tabs.Panel>
+
+            <Tabs.Panel value="tools" pt="md">
+              <Stack maw={700}>
+                <CustomerDataPanel />
+                <Text size="sm" c="dimmed">Rebuilds the text, HTML, attachments and thread topic of every case from its stored original emails. It can take a while on a large database.</Text>
+                <Button
+                  variant="light"
+                  onClick={async () => {
+                    setToolResponse(null)
+                    try {
+                      const result = await api.email.reparse()
+                      setToolResponse(JSON.stringify(result, null, 2))
+                      notifications.show({ title: 'Re-parse complete', message: 'All emails have been re-parsed', color: 'green' })
+                    } catch (e: any) {
+                      setToolResponse(e.message)
+                      notifications.show({ title: 'Re-parse failed', message: e.message, color: 'red' })
+                    }
+                  }}
+                >
+                  Re-parse all emails
+                </Button>
+                <Text size="sm" c="dimmed">Finds files that no message refers to any more, such as the attachments of cases deleted before they were removed with their case, and deletes them. It counts them first and asks before deleting. Files from the last hour are left alone.</Text>
+                <Button
+                  variant="light"
+                  color="red"
+                  onClick={async () => {
+                    setToolResponse(null)
+                    try {
+                      const preview = await api.attachments.cleanup(true)
+                      setToolResponse(JSON.stringify(preview, null, 2))
+                      if (preview.orphans === 0) {
+                        notifications.show({ title: 'Nothing to clean up', message: 'No orphaned attachment files were found', color: 'green' })
+                        return
                       }
-                    }}
-                  >
-                    Re-parse all emails
-                  </Button>
-                  {toolResponse !== null && (
-                    <Code block style={{ maxHeight: 300, overflow: 'auto' }}>{toolResponse}</Code>
-                  )}
-                </Stack>
-              </Tabs.Panel>
-            )}
+                      const mb = (preview.bytes / (1024 * 1024)).toFixed(1)
+                      if (!window.confirm(`Permanently delete ${preview.orphans} orphaned attachment file(s), ${mb} MB? This cannot be undone.`)) return
+                      const result = await api.attachments.cleanup(false)
+                      setToolResponse(JSON.stringify(result, null, 2))
+                      notifications.show({ title: 'Cleanup complete', message: `${result.deleted} orphaned file(s) deleted`, color: 'green' })
+                    } catch (e: any) {
+                      setToolResponse(e.message)
+                      notifications.show({ title: 'Cleanup failed', message: e.message, color: 'red' })
+                    }
+                  }}
+                >
+                  Delete orphaned attachments
+                </Button>
+                {toolResponse !== null && (
+                  <Code block style={{ maxHeight: 300, overflow: 'auto' }}>{toolResponse}</Code>
+                )}
+              </Stack>
+            </Tabs.Panel>
           </Tabs>
       </Paper>
 

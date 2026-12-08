@@ -56,6 +56,14 @@ func NewRouter(db *store.DB) http.Handler {
 	mux.HandleFunc("GET /api/v1/email/status", h.emailStatus)
 	mux.HandleFunc("POST /api/v1/email/reparse", h.reparseEmails)
 
+	// Customer data (export and erase)
+	mux.HandleFunc("GET /api/v1/customers", h.customerLookup)
+	mux.HandleFunc("GET /api/v1/customers/export", h.customerExport)
+	mux.HandleFunc("POST /api/v1/customers/erase", h.customerErase)
+
+	// Maintenance
+	mux.HandleFunc("POST /api/v1/attachments/cleanup", h.cleanupAttachments)
+
 	// Settings
 	mux.HandleFunc("GET /api/v1/settings", h.getSettings)
 	mux.HandleFunc("GET /api/v1/settings/general/public", h.getPublicSettings)
@@ -65,6 +73,7 @@ func NewRouter(db *store.DB) http.Handler {
 	mux.HandleFunc("PUT /api/v1/settings/llm", h.updateLLMSettings)
 	mux.HandleFunc("PUT /api/v1/settings/hupload", h.updateHuploadSettings)
 	mux.HandleFunc("PUT /api/v1/settings/auth", h.updateAuthSettings)
+	mux.HandleFunc("PUT /api/v1/settings/retention", h.updateRetentionSettings)
 
 	// Dashboard
 	mux.HandleFunc("GET /api/v1/stats", h.getStats)

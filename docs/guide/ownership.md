@@ -50,6 +50,8 @@ Every case has one of five statuses. Click the status badge in the case header t
 
 A customer's reply changes the status whatever it was, `closed` and `parked` included. You never need to reopen a case by hand when the customer answers. A private note changes nothing.
 
+A case's closed timer starts when it becomes `closed`. Any change to a case that is not closed, such as a reply, a customer's email or a new status, clears the timer. Closing it again starts the timer over. This matters only when [case retention](./retention) is on.
+
 ## Merging cases
 
 Customers sometimes write twice about the same problem, or a new thread starts when the old one should have continued. **Merge** combines the cases into one.
@@ -64,7 +66,7 @@ What happens:
 - The survivor takes the **subject** of the case that holds the newest message.
 - The survivor is marked unread. Its owner, status and mailbox stay as they were on the surviving case.
 
-A toast confirms with **Merged 3 cases into #1042**.
+A notification confirms with **Merged 3 cases into #1042**.
 
 ::: warning Merging cannot be undone
 The other cases are deleted for good. Only merge cases that belong to the same mailbox: the surviving case keeps its own mailbox, so messages from another mailbox would end up there.

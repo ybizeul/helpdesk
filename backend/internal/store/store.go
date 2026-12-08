@@ -10,7 +10,6 @@ import (
 	"net/mail"
 	"time"
 
-	"github.com/helpdesk/backend/internal/email"
 	"github.com/helpdesk/backend/internal/models"
 	"github.com/helpdesk/backend/internal/textutil"
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -53,6 +52,7 @@ func (db *DB) Attachments() *mongo.Collection { return db.database.Collection("a
 func (db *DB) Settings() *mongo.Collection    { return db.database.Collection("settings") }
 func (db *DB) Counters() *mongo.Collection    { return db.database.Collection("counters") }
 func (db *DB) Passkeys() *mongo.Collection    { return db.database.Collection("passkeys") }
+func (db *DB) AuditLog() *mongo.Collection    { return db.database.Collection("audit_log") }
 func (db *DB) Mailboxes() *mongo.Collection   { return db.database.Collection("mailboxes") }
 
 // NextTicketNumber atomically increments and returns the next ticket number.
@@ -128,163 +128,6 @@ func (db *DB) BackfillTicketNumbers(ctx context.Context) error {
 	}
 	if count > 0 {
 		slog.Info("backfilled ticket numbers", "count", count)
-	}
-	return nil
-}
-
-// ReparseRawEmails re-parses messages that have raw_email stored but empty body/html
-// (e.g. due to earlier charset decoding bugs).
-func (db *DB) ReparseRawEmails(ctx context.Context) error {
-	cur, err := db.Tickets().Find(ctx, bson.M{
-		"messages": bson.M{
-			"$elemMatch": bson.M{
-				"raw_email": bson.M{"$exists": true, "$ne": nil},
-				"body":      "",
-				"html":      "",
-			},
-		},
-	})
-	if err != nil {
-		return fmt.Errorf("find tickets with empty bodies: %w", err)
-	}
-	defer cur.Close(ctx)
-
-	count := 0
-	for cur.Next(ctx) {
-		var t models.Ticket
-		if err := cur.Decode(&t); err != nil {
-			slog.Warn("reparse: decode ticket failed", "error", err)
-			continue
-		}
-		for i, msg := range t.Messages {
-			if len(msg.RawEmail) == 0 || msg.Body != "" || msg.HTML != "" {
-				continue
-			}
-			parsed := email.ParseMIMEBody(msg.RawEmail)
-			if parsed.Text == "" && parsed.HTML == "" {
-				continue
-			}
-			prefix := fmt.Sprintf("messages.%d.", i)
-			update := bson.M{
-				prefix + "body": parsed.Text,
-				prefix + "html": parsed.HTML,
-			}
-			if len(parsed.Attachments) > 0 {
-				atts := make([]models.MessageAttachment, len(parsed.Attachments))
-				for j, a := range parsed.Attachments {
-					atts[j] = models.MessageAttachment{
-						Filename:    a.Filename,
-						ContentType: a.ContentType,
-						Size:        len(a.Data),
-						Data:        a.Data,
-					}
-				}
-				update[prefix+"attachments"] = atts
-			}
-			oid, _ := bson.ObjectIDFromHex(t.ID)
-			if _, err := db.Tickets().UpdateByID(ctx, oid, bson.M{"$set": update}); err != nil {
-				slog.Warn("reparse: update failed", "ticket", t.ID, "msg", i, "error", err)
-				continue
-			}
-			count++
-		}
-	}
-	if count > 0 {
-		slog.Info("re-parsed raw emails", "messages_fixed", count)
-	}
-	return nil
-}
-
-func messageAttachmentsMatchParsed(existing []models.MessageAttachment, parsed []email.Attachment) bool {
-	if len(existing) != len(parsed) {
-		return false
-	}
-	for i := range existing {
-		if existing[i].Filename != parsed[i].Filename {
-			return false
-		}
-		if existing[i].ContentType != parsed[i].ContentType {
-			return false
-		}
-		if existing[i].Size != parsed[i].Size {
-			return false
-		}
-		if len(existing[i].Data) != len(parsed[i].Data) {
-			return false
-		}
-	}
-	return true
-}
-
-// ForceReparseRawEmails re-parses ALL messages that have raw_email stored,
-// updating body, html, attachments, and thread_topic regardless of current values.
-func (db *DB) ForceReparseRawEmails(ctx context.Context) error {
-	cur, err := db.Tickets().Find(ctx, bson.M{
-		"messages.raw_email": bson.M{"$exists": true},
-	})
-	if err != nil {
-		return fmt.Errorf("find tickets with raw_email: %w", err)
-	}
-	defer cur.Close(ctx)
-
-	count := 0
-	for cur.Next(ctx) {
-		var t models.Ticket
-		if err := cur.Decode(&t); err != nil {
-			slog.Warn("force-reparse: decode ticket failed", "error", err)
-			continue
-		}
-		changed := false
-		for i, msg := range t.Messages {
-			if len(msg.RawEmail) == 0 {
-				continue
-			}
-			parsed := email.ParseMIMEBody(msg.RawEmail)
-			if parsed.Text != msg.Body || parsed.HTML != msg.HTML {
-				t.Messages[i].Body = parsed.Text
-				t.Messages[i].HTML = parsed.HTML
-				changed = true
-			}
-			if len(parsed.Cc) > 0 && len(msg.Cc) == 0 {
-				t.Messages[i].Cc = parsed.Cc
-				changed = true
-			}
-			if len(parsed.Attachments) > 0 && !messageAttachmentsMatchParsed(msg.Attachments, parsed.Attachments) {
-				atts := make([]models.MessageAttachment, len(parsed.Attachments))
-				for j, a := range parsed.Attachments {
-					atts[j] = models.MessageAttachment{
-						Filename:    a.Filename,
-						ContentType: a.ContentType,
-						Size:        a.Size,
-						Data:        a.Data,
-					}
-				}
-				t.Messages[i].Attachments = atts
-				changed = true
-			}
-			if parsed.ThreadTopic != "" && t.ThreadTopic == "" {
-				t.ThreadTopic = parsed.ThreadTopic
-				changed = true
-			}
-		}
-		if !changed {
-			continue
-		}
-		oid, _ := bson.ObjectIDFromHex(t.ID)
-		_, err := db.Tickets().UpdateByID(ctx, oid, bson.M{
-			"$set": bson.M{
-				"messages":     t.Messages,
-				"thread_topic": t.ThreadTopic,
-			},
-		})
-		if err != nil {
-			slog.Warn("force-reparse: update failed", "ticket", t.ID, "error", err)
-			continue
-		}
-		count++
-	}
-	if count > 0 {
-		slog.Info("force re-parsed all raw emails", "tickets_updated", count)
 	}
 	return nil
 }
@@ -369,6 +212,205 @@ func (db *DB) SanitizeTicketText(ctx context.Context) error {
 	return nil
 }
 
+// oidcPasswordSentinelField records on the global settings document that
+// ResetGuessableOIDCPasswords has completed.
+const oidcPasswordSentinelField = "oidc_passwords_reset_at"
+
+// guessableOIDCPasswords lists the passwords that single sign-on accounts used
+// to get: "oidc-" and the time of creation to the second. The password was
+// computed just before the account's created_at, so the second before counts.
+func guessableOIDCPasswords(createdAt time.Time) []string {
+	t := createdAt.UTC().Truncate(time.Second)
+	return []string{
+		"oidc-" + t.Format("20060102150405"),
+		"oidc-" + t.Add(-time.Second).Format("20060102150405"),
+	}
+}
+
+// ResetGuessableOIDCPasswords gives a random password to the single sign-on
+// accounts still on the guessable one, so local login cannot reach them.
+// Accounts whose password was changed since are left alone.
+func (db *DB) ResetGuessableOIDCPasswords(ctx context.Context) error {
+	var sentinel struct {
+		At *time.Time `bson:"oidc_passwords_reset_at"`
+	}
+	if err := db.Settings().FindOne(ctx, bson.M{"_id": "global"}).Decode(&sentinel); err == nil && sentinel.At != nil {
+		return nil
+	}
+
+	cur, err := db.Users().Find(ctx, bson.M{"password_hash": bson.M{"$ne": ""}},
+		options.Find().SetProjection(bson.M{"_id": 1, "email": 1, "password_hash": 1, "created_at": 1}))
+	if err != nil {
+		return fmt.Errorf("list users: %w", err)
+	}
+	var users []models.User
+	if err := cur.All(ctx, &users); err != nil {
+		return fmt.Errorf("decode users: %w", err)
+	}
+
+	for _, u := range users {
+		guessable := false
+		for _, pwd := range guessableOIDCPasswords(u.CreatedAt) {
+			if VerifyPassword(pwd, u.PasswordHash) {
+				guessable = true
+				break
+			}
+		}
+		if !guessable {
+			continue
+		}
+		oid, err := bson.ObjectIDFromHex(u.ID)
+		if err != nil {
+			return fmt.Errorf("user %s: %w", u.ID, err)
+		}
+		if _, err := db.Users().UpdateByID(ctx, oid, bson.M{"$set": bson.M{"password_hash": HashPassword(RandomPassword())}}); err != nil {
+			return fmt.Errorf("reset password of %s: %w", u.Email, err)
+		}
+		slog.Info("migration: replaced the guessable password of a single sign-on user", "email", u.Email)
+	}
+
+	_, err = db.Settings().UpdateOne(ctx,
+		bson.M{"_id": "global"},
+		bson.M{"$set": bson.M{oidcPasswordSentinelField: time.Now().UTC()}},
+		options.UpdateOne().SetUpsert(true),
+	)
+	if err != nil {
+		return fmt.Errorf("record oidc password sentinel: %w", err)
+	}
+	return nil
+}
+
+// attachmentOwnerSentinelField records on the global settings document that
+// BackfillAttachmentTicketIDs has completed.
+const attachmentOwnerSentinelField = "attachment_ticket_ids_backfilled_at"
+
+// attachmentRef is one message attachment reference: the case that holds it
+// and the id of the stored file.
+type attachmentRef struct {
+	TicketID string
+	FileID   bson.ObjectID
+}
+
+// BackfillAttachmentTicketIDs stamps each stored file with the case whose
+// messages refer to it. Files received with a new case used to be stored
+// without a ticket_id, and files of merged cases kept the id of a case that no
+// longer exists. Downloads require the ids to match, so these files would be
+// unreachable otherwise.
+func (db *DB) BackfillAttachmentTicketIDs(ctx context.Context) error {
+	var sentinel struct {
+		At *time.Time `bson:"attachment_ticket_ids_backfilled_at"`
+	}
+	if err := db.Settings().FindOne(ctx, bson.M{"_id": "global"}).Decode(&sentinel); err == nil && sentinel.At != nil {
+		return nil
+	}
+
+	live := map[string]struct{}{}
+	tickets, err := db.Tickets().Find(ctx, bson.M{}, options.Find().SetProjection(bson.M{"_id": 1}))
+	if err != nil {
+		return fmt.Errorf("list tickets: %w", err)
+	}
+	for tickets.Next(ctx) {
+		var t struct {
+			ID string `bson:"_id"`
+		}
+		if err := tickets.Decode(&t); err != nil {
+			tickets.Close(ctx)
+			return fmt.Errorf("decode ticket: %w", err)
+		}
+		live[t.ID] = struct{}{}
+	}
+	tickets.Close(ctx)
+
+	owners := map[bson.ObjectID]string{}
+	files, err := db.Attachments().Find(ctx, bson.M{}, options.Find().SetProjection(bson.M{"_id": 1, "ticket_id": 1}))
+	if err != nil {
+		return fmt.Errorf("list attachments: %w", err)
+	}
+	for files.Next(ctx) {
+		var f struct {
+			ID       bson.ObjectID `bson:"_id"`
+			TicketID string        `bson:"ticket_id"`
+		}
+		if err := files.Decode(&f); err != nil {
+			files.Close(ctx)
+			return fmt.Errorf("decode attachment: %w", err)
+		}
+		owners[f.ID] = f.TicketID
+	}
+	files.Close(ctx)
+
+	var refs []attachmentRef
+	cur, err := db.Tickets().Aggregate(ctx, []bson.D{
+		{{Key: "$project", Value: bson.M{"messages.attachments.attachment_id": 1}}},
+		{{Key: "$unwind", Value: "$messages"}},
+		{{Key: "$unwind", Value: "$messages.attachments"}},
+		{{Key: "$match", Value: bson.M{"messages.attachments.attachment_id": bson.M{"$exists": true, "$ne": ""}}}},
+		{{Key: "$project", Value: bson.M{"ticket": "$_id", "file": "$messages.attachments.attachment_id"}}},
+	})
+	if err != nil {
+		return fmt.Errorf("list attachment references: %w", err)
+	}
+	for cur.Next(ctx) {
+		var row struct {
+			Ticket string `bson:"ticket"`
+			File   string `bson:"file"`
+		}
+		if err := cur.Decode(&row); err != nil {
+			cur.Close(ctx)
+			return fmt.Errorf("decode attachment reference: %w", err)
+		}
+		if oid, err := bson.ObjectIDFromHex(row.File); err == nil {
+			refs = append(refs, attachmentRef{TicketID: row.Ticket, FileID: oid})
+		}
+	}
+	cur.Close(ctx)
+
+	fixed := 0
+	for ticketID, ids := range attachmentOwnerFixes(live, owners, refs) {
+		res, err := db.Attachments().UpdateMany(ctx,
+			bson.M{"_id": bson.M{"$in": ids}},
+			bson.M{"$set": bson.M{"ticket_id": ticketID}},
+		)
+		if err != nil {
+			return fmt.Errorf("assign attachments to ticket %s: %w", ticketID, err)
+		}
+		fixed += int(res.ModifiedCount)
+	}
+	if fixed > 0 {
+		slog.Info("migration: assigned attachments to their cases", "count", fixed)
+	}
+
+	_, err = db.Settings().UpdateOne(ctx,
+		bson.M{"_id": "global"},
+		bson.M{"$set": bson.M{attachmentOwnerSentinelField: time.Now().UTC()}},
+		options.UpdateOne().SetUpsert(true),
+	)
+	if err != nil {
+		return fmt.Errorf("record attachment backfill sentinel: %w", err)
+	}
+	return nil
+}
+
+// attachmentOwnerFixes returns, per case, the files to stamp with its id. A
+// file is only moved when it has no owner or its owner no longer exists: a
+// file that belongs to another live case stays with it, so a reference copied
+// into a case does not hand that case someone else's file.
+func attachmentOwnerFixes(live map[string]struct{}, owners map[bson.ObjectID]string, refs []attachmentRef) map[string][]bson.ObjectID {
+	fixes := map[string][]bson.ObjectID{}
+	for _, ref := range refs {
+		owner, exists := owners[ref.FileID]
+		if !exists || owner == ref.TicketID {
+			continue
+		}
+		if _, alive := live[owner]; owner != "" && alive {
+			continue
+		}
+		fixes[ref.TicketID] = append(fixes[ref.TicketID], ref.FileID)
+		owners[ref.FileID] = ref.TicketID
+	}
+	return fixes
+}
+
 // sanitizeTicketFields returns the $set fields needed to make a ticket's text
 // valid UTF-8, or an empty map when it is already clean.
 func sanitizeTicketFields(t models.Ticket) bson.M {
@@ -403,6 +445,7 @@ func (db *DB) EnsureIndexes(ctx context.Context) error {
 	}{
 		{"tickets", mongo.IndexModel{Keys: bson.D{{Key: "number", Value: 1}}, Options: options.Index().SetUnique(true).SetSparse(true)}},
 		{"tickets", mongo.IndexModel{Keys: bson.D{{Key: "status", Value: 1}, {Key: "updated_at", Value: -1}}}},
+		{"tickets", mongo.IndexModel{Keys: bson.D{{Key: "status", Value: 1}, {Key: "closed_at", Value: 1}}}},
 		{"tickets", mongo.IndexModel{Keys: bson.D{{Key: "assignee_id", Value: 1}}}},
 		{"tickets", mongo.IndexModel{Keys: bson.D{{Key: "email_thread_id", Value: 1}}}},
 		{"tickets", mongo.IndexModel{Keys: bson.D{{Key: "requester.email", Value: 1}}}},
@@ -412,6 +455,7 @@ func (db *DB) EnsureIndexes(ctx context.Context) error {
 		{"passkeys", mongo.IndexModel{Keys: bson.D{{Key: "credential_id", Value: 1}}, Options: options.Index().SetUnique(true)}},
 		{"mailboxes", mongo.IndexModel{Keys: bson.D{{Key: "slug", Value: 1}}, Options: options.Index().SetUnique(true)}},
 		{"tickets", mongo.IndexModel{Keys: bson.D{{Key: "mailbox_id", Value: 1}}}},
+		{"audit_log", mongo.IndexModel{Keys: bson.D{{Key: "at", Value: -1}}}},
 	}
 	for _, idx := range indexes {
 		_, err := db.database.Collection(idx.collection).Indexes().CreateOne(ctx, idx.model)
@@ -644,6 +688,27 @@ func (db *DB) BackfillRequesterNames(ctx context.Context) error {
 	}
 	if count > 0 {
 		slog.Info("backfilled requester names", "count", count)
+	}
+	return nil
+}
+
+// BackfillClosedAt sets closed_at to updated_at for closed tickets that were
+// closed before closed_at was tracked.
+func (db *DB) BackfillClosedAt(ctx context.Context) error {
+	res, err := db.Tickets().UpdateMany(ctx,
+		bson.M{
+			"status":    models.TicketStatusClosed,
+			"closed_at": bson.M{"$exists": false},
+		},
+		mongo.Pipeline{
+			bson.D{{Key: "$set", Value: bson.D{{Key: "closed_at", Value: "$updated_at"}}}},
+		},
+	)
+	if err != nil {
+		return err
+	}
+	if res.ModifiedCount > 0 {
+		slog.Info("backfilled closed_at on closed tickets", "count", res.ModifiedCount)
 	}
 	return nil
 }

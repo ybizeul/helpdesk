@@ -70,6 +70,26 @@ func persistAttachmentBlobs(ctx context.Context, db TicketStore, ticketID, messa
 	return persisted, nil
 }
 
+// assignAttachmentsToTicket stamps the id of a case created after its files
+// were stored. Downloads only serve files whose ticket_id matches the case.
+func assignAttachmentsToTicket(ctx context.Context, db TicketStore, ticketID string, atts []models.MessageAttachment) {
+	var ids []bson.ObjectID
+	for _, att := range atts {
+		if oid, err := bson.ObjectIDFromHex(att.AttachmentID); err == nil {
+			ids = append(ids, oid)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	if _, err := db.Attachments().UpdateMany(ctx,
+		bson.M{"_id": bson.M{"$in": ids}},
+		bson.M{"$set": bson.M{"ticket_id": ticketID}},
+	); err != nil {
+		slog.Error("failed to assign attachments to new ticket", "ticket", ticketID, "error", err)
+	}
+}
+
 type TicketStore interface {
 	Tickets() *mongo.Collection
 	Attachments() *mongo.Collection
@@ -351,8 +371,9 @@ func fetchEmailsOnce(ctx context.Context, cfg models.EmailSettings, db TicketSto
 				newStatus = models.TicketStatusActive
 			}
 			update := bson.M{
-				"$push": bson.M{"messages": newMsg},
-				"$set":  bson.M{"updated_at": date, "status": newStatus, "unread": true},
+				"$push":  bson.M{"messages": newMsg},
+				"$set":   bson.M{"updated_at": date, "status": newStatus, "unread": true},
+				"$unset": bson.M{"closed_at": ""},
 			}
 			// Backfill requester name if not yet recorded
 			if existingTicket.Requester.Name == "" && fromName != "" {
@@ -427,10 +448,12 @@ func fetchEmailsOnce(ctx context.Context, cfg models.EmailSettings, db TicketSto
 				slog.Error("failed to create ticket", "subject", subject, "error", err)
 				continue
 			}
+			newTicketID := insRes.InsertedID.(bson.ObjectID).Hex()
+			assignAttachmentsToTicket(ctx, db, newTicketID, storedAttachments)
 			result.Created++
 			result.Events = append(result.Events, TicketEvent{
 				IsNew:     true,
-				TicketID:  insRes.InsertedID.(bson.ObjectID).Hex(),
+				TicketID:  newTicketID,
 				Number:    num,
 				FromName:  fromName,
 				FromEmail: from,

@@ -287,32 +287,53 @@ func (h *handlers) listTickets(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, results)
 }
 
+// createTicketRequest lists what a client may set on a new case. Messages are
+// left out on purpose: they would let a caller point attachment references at
+// files of other cases. The first message is sent with the reply endpoint.
+type createTicketRequest struct {
+	Subject   string                `json:"subject"`
+	MailboxID string                `json:"mailbox_id"`
+	Priority  models.TicketPriority `json:"priority"`
+	Requester models.Requester      `json:"requester"`
+	Tags      []string              `json:"tags"`
+}
+
 func (h *handlers) createTicket(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	var t models.Ticket
-	if err := readJSON(r, &t); err != nil {
+	var body createTicketRequest
+	if err := readJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "INVALID_JSON", err.Error())
 		return
 	}
 
-	if t.MailboxID != "" && !userCanAccessMailbox(h, r, t.MailboxID) {
+	if body.MailboxID != "" && !userCanAccessMailbox(h, r, body.MailboxID) {
 		writeError(w, http.StatusForbidden, "FORBIDDEN", "no access to this mailbox")
 		return
 	}
 
-	if strings.TrimSpace(t.Subject) == "" {
+	if strings.TrimSpace(body.Subject) == "" {
 		writeError(w, http.StatusBadRequest, "SUBJECT_REQUIRED", "subject must not be empty")
+		return
+	}
+	if body.Priority == "" {
+		body.Priority = models.PriorityNormal
+	}
+	if !validTicketPriority(body.Priority) {
+		writeError(w, http.StatusBadRequest, "INVALID_PRIORITY", "unknown priority")
 		return
 	}
 
 	now := time.Now()
-	t.ID = ""
-	t.OwnerID = ""
-	t.Status = models.TicketStatusUnassigned
-	t.CreatedAt = now
-	t.UpdatedAt = now
-	if t.Messages == nil {
-		t.Messages = []models.Message{}
+	t := models.Ticket{
+		Subject:   body.Subject,
+		MailboxID: body.MailboxID,
+		Status:    models.TicketStatusUnassigned,
+		Priority:  body.Priority,
+		Requester: body.Requester,
+		Tags:      body.Tags,
+		Messages:  []models.Message{},
+		CreatedAt: now,
+		UpdatedAt: now,
 	}
 
 	num, err := h.db.NextTicketNumber(ctx)
@@ -378,19 +399,35 @@ func (h *handlers) updateTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, ok := h.requireTicketAccess(w, r, oid); !ok {
+	ticket, ok := h.requireTicketAccess(w, r, oid)
+	if !ok {
 		return
 	}
 
-	var updates map[string]any
-	if err := readJSON(r, &updates); err != nil {
+	var body ticketUpdateRequest
+	if err := readJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "INVALID_JSON", err.Error())
 		return
 	}
-	updates["updated_at"] = time.Now()
-	removeProtectedTicketUpdates(updates)
+	now := time.Now()
+	updates, err := ticketUpdateFields(body, now)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "INVALID_UPDATE", err.Error())
+		return
+	}
 
-	result, err := h.db.Tickets().UpdateByID(ctx, oid, bson.M{"$set": updates})
+	updateDoc := bson.M{"$set": updates}
+	if body.Status != nil {
+		if *body.Status == models.TicketStatusClosed {
+			if ticket.Status != models.TicketStatusClosed || ticket.ClosedAt == nil {
+				updates["closed_at"] = now
+			}
+		} else {
+			updateDoc["$unset"] = bson.M{"closed_at": ""}
+		}
+	}
+
+	result, err := h.db.Tickets().UpdateByID(ctx, oid, updateDoc)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "DB_ERROR", err.Error())
 		return
@@ -402,19 +439,62 @@ func (h *handlers) updateTicket(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func removeProtectedTicketUpdates(updates map[string]any) {
-	delete(updates, "_id")
-	delete(updates, "id")
-	delete(updates, "mailbox_id")
-	delete(updates, "messages")
-	delete(updates, "number")
-	delete(updates, "created_at")
-	delete(updates, "email_thread_id")
-	delete(updates, "thread_topic")
-	delete(updates, "thread_index")
-	delete(updates, "hupload_share")
-	delete(updates, "hupload_url")
-	delete(updates, "owner_id")
+// ticketUpdateRequest lists the only fields the generic update may change.
+// Anything else in the body, including dotted paths such as
+// "messages.0.attachments", is ignored.
+type ticketUpdateRequest struct {
+	Subject   *string                `json:"subject"`
+	Status    *models.TicketStatus   `json:"status"`
+	Priority  *models.TicketPriority `json:"priority"`
+	Tags      *[]string              `json:"tags"`
+	Requester *models.Requester      `json:"requester"`
+}
+
+func ticketUpdateFields(body ticketUpdateRequest, now time.Time) (bson.M, error) {
+	set := bson.M{"updated_at": now}
+	if body.Subject != nil {
+		subject := strings.TrimSpace(*body.Subject)
+		if subject == "" {
+			return nil, errors.New("subject must not be empty")
+		}
+		set["subject"] = subject
+	}
+	if body.Status != nil {
+		if !validTicketStatus(*body.Status) {
+			return nil, fmt.Errorf("unknown status %q", *body.Status)
+		}
+		set["status"] = *body.Status
+	}
+	if body.Priority != nil {
+		if !validTicketPriority(*body.Priority) {
+			return nil, fmt.Errorf("unknown priority %q", *body.Priority)
+		}
+		set["priority"] = *body.Priority
+	}
+	if body.Tags != nil {
+		set["tags"] = *body.Tags
+	}
+	if body.Requester != nil {
+		set["requester"] = *body.Requester
+	}
+	return set, nil
+}
+
+func validTicketStatus(s models.TicketStatus) bool {
+	switch s {
+	case models.TicketStatusUnassigned, models.TicketStatusActive, models.TicketStatusWaiting,
+		models.TicketStatusClosed, models.TicketStatusParked:
+		return true
+	}
+	return false
+}
+
+func validTicketPriority(p models.TicketPriority) bool {
+	switch p {
+	case models.PriorityLow, models.PriorityNormal, models.PriorityHigh, models.PriorityUrgent:
+		return true
+	}
+	return false
 }
 
 func (h *handlers) renameTicket(w http.ResponseWriter, r *http.Request) {
@@ -490,6 +570,8 @@ func (h *handlers) deleteTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.deleteTicketAttachments(ctx, []models.Ticket{ticket})
+
 	// Move emails to deleted mailbox in background
 	go moveTicketEmails(h.db, []models.Ticket{ticket})
 
@@ -557,7 +639,7 @@ func (h *handlers) deleteMessage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(attachmentOIDs) > 0 {
-		if _, err := h.db.Attachments().DeleteMany(ctx, bson.M{"_id": bson.M{"$in": attachmentOIDs}}); err != nil {
+		if _, err := h.db.Attachments().DeleteMany(ctx, bson.M{"_id": bson.M{"$in": attachmentOIDs}, "ticket_id": ticket.ID}); err != nil {
 			slog.Warn("failed to cleanup attachment docs by attachment IDs", "ticket", ticket.ID, "error", err)
 		}
 	}
@@ -593,9 +675,9 @@ func (h *handlers) replyTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var msg models.Message
-	if err := readJSON(r, &msg); err != nil {
-		writeError(w, http.StatusBadRequest, "INVALID_JSON", err.Error())
+	msg, uploads, reqErr := readReplyRequest(w, r)
+	if reqErr != nil {
+		writeError(w, reqErr.Status, reqErr.Code, reqErr.Message)
 		return
 	}
 	msg.CreatedAt = time.Now()
@@ -619,11 +701,28 @@ func (h *handlers) replyTicket(w http.ResponseWriter, r *http.Request) {
 	claims := ctx.Value(claimsKey).(*jwtClaims)
 	setFields := bson.M{"updated_at": time.Now(), "status": models.TicketStatusWaiting, "owner_id": claims.Sub}
 
+	if len(uploads) > 0 {
+		refs, err := h.storeReplyUploads(ctx, ticket.ID, uploads)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "DB_ERROR", err.Error())
+			return
+		}
+		msg.Attachments = refs
+	}
+
 	_, err = h.db.Tickets().UpdateByID(ctx, oid, bson.M{
-		"$push": bson.M{"messages": msg},
-		"$set":  setFields,
+		"$push":  bson.M{"messages": msg},
+		"$set":   setFields,
+		"$unset": bson.M{"closed_at": ""},
 	})
 	if err != nil {
+		var ids []bson.ObjectID
+		for _, ref := range msg.Attachments {
+			if aid, convErr := bson.ObjectIDFromHex(ref.AttachmentID); convErr == nil {
+				ids = append(ids, aid)
+			}
+		}
+		h.deleteAttachmentDocs(ctx, ids)
 		writeError(w, http.StatusInternalServerError, "DB_ERROR", err.Error())
 		return
 	}
@@ -633,7 +732,7 @@ func (h *handlers) replyTicket(w http.ResponseWriter, r *http.Request) {
 		replyHeaders := buildReplyHeaders(ticket)
 		cc := collectCc(ticket, mb.Email)
 		to := formatTicketRequesterAddress(ticket.Requester)
-		generatedID, rawMsg, sendErr := email.SendReply(mb.Email, to, cc, subject, msg.Body, msg.HTML, replyHeaders)
+		generatedID, rawMsg, sendErr := email.SendReply(mb.Email, to, cc, subject, msg.Body, msg.HTML, replyHeaders, outgoingFromUploads(uploads))
 		if sendErr != nil {
 			slog.Error("failed to send reply email", "ticket", ticket.Number, "to", ticket.Requester.Email, "error", sendErr)
 			msg.SendError = sendErr.Error()
@@ -700,7 +799,12 @@ func (h *handlers) retrySend(w http.ResponseWriter, r *http.Request) {
 	replyHeaders := buildReplyHeaders(ticket)
 	cc := collectCc(ticket, mb.Email)
 	to := formatTicketRequesterAddress(ticket.Requester)
-	generatedID, rawMsg, sendErr := email.SendReply(mb.Email, to, cc, subject, msg.Body, msg.HTML, replyHeaders)
+	outgoing, loadErr := h.loadOutgoingAttachments(ctx, ticket.ID, msg.Attachments)
+	if loadErr != nil {
+		writeError(w, http.StatusInternalServerError, "ATTACHMENT_LOAD_FAILED", loadErr.Error())
+		return
+	}
+	generatedID, rawMsg, sendErr := email.SendReply(mb.Email, to, cc, subject, msg.Body, msg.HTML, replyHeaders, outgoing)
 
 	arrayFilter := fmt.Sprintf("messages.%d.send_error", body.MessageIndex)
 	if sendErr != nil {
@@ -888,7 +992,8 @@ func (h *handlers) changeTicketStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, ok := h.requireTicketAccess(w, r, oid); !ok {
+	ticket, ok := h.requireTicketAccess(w, r, oid)
+	if !ok {
 		return
 	}
 
@@ -899,10 +1004,23 @@ func (h *handlers) changeTicketStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "INVALID_JSON", err.Error())
 		return
 	}
+	if !validTicketStatus(body.Status) {
+		writeError(w, http.StatusBadRequest, "INVALID_STATUS", fmt.Sprintf("unknown status %q", body.Status))
+		return
+	}
 
-	result, err := h.db.Tickets().UpdateByID(ctx, oid, bson.M{
-		"$set": bson.M{"status": body.Status, "updated_at": time.Now()},
-	})
+	now := time.Now()
+	set := bson.M{"status": body.Status, "updated_at": now}
+	updateDoc := bson.M{"$set": set}
+	if body.Status == models.TicketStatusClosed {
+		if ticket.Status != models.TicketStatusClosed || ticket.ClosedAt == nil {
+			set["closed_at"] = now
+		}
+	} else {
+		updateDoc["$unset"] = bson.M{"closed_at": ""}
+	}
+
+	result, err := h.db.Tickets().UpdateByID(ctx, oid, updateDoc)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "DB_ERROR", err.Error())
 		return
@@ -998,18 +1116,14 @@ func (h *handlers) downloadAttachment(w http.ResponseWriter, r *http.Request) {
 	att := msg.Attachments[attIdx]
 	content := att.Data
 	if len(content) == 0 && att.AttachmentID != "" {
-		aid, err := bson.ObjectIDFromHex(att.AttachmentID)
-		if err == nil {
-			var stored models.Attachment
-			if err := h.db.Attachments().FindOne(r.Context(), bson.M{"_id": aid}).Decode(&stored); err == nil {
-				if att.Filename == "" {
-					att.Filename = stored.Filename
-				}
-				if att.ContentType == "" {
-					att.ContentType = stored.ContentType
-				}
-				content = stored.Data
+		if stored, err := h.findTicketAttachment(r.Context(), ticket.ID, att.AttachmentID); err == nil {
+			if att.Filename == "" {
+				att.Filename = stored.Filename
 			}
+			if att.ContentType == "" {
+				att.ContentType = stored.ContentType
+			}
+			content = stored.Data
 		}
 	}
 	if len(content) == 0 {
@@ -1515,6 +1629,19 @@ func (h *handlers) mergeTickets(w http.ResponseWriter, r *http.Request) {
 	}
 	h.db.Tickets().DeleteMany(ctx, bson.M{"_id": bson.M{"$in": deleteOIDs}})
 
+	// The merged messages keep pointing at their files. Hand those files to the
+	// surviving case, so deleting it later removes them too.
+	var mergedIDs []string
+	for _, oid := range deleteOIDs {
+		mergedIDs = append(mergedIDs, oid.Hex())
+	}
+	if _, err := h.db.Attachments().UpdateMany(ctx,
+		bson.M{"ticket_id": bson.M{"$in": mergedIDs}},
+		bson.M{"$set": bson.M{"ticket_id": survivingTicket.ID}},
+	); err != nil {
+		slog.Warn("failed to move attachment docs to merged ticket", "ticket", survivingTicket.ID, "error", err)
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{"merged_into": survivingTicket.ID, "ticket_number": survivingTicket.Number})
 }
 
@@ -1574,6 +1701,8 @@ func (h *handlers) bulkTicketAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		h.deleteTicketAttachments(ctx, ticketsToDelete)
+
 		// Move emails to deleted mailbox in background
 		if len(ticketsToDelete) > 0 {
 			go moveTicketEmails(h.db, ticketsToDelete)
@@ -1599,7 +1728,34 @@ func (h *handlers) bulkTicketAction(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "MISSING_STATUS", "status is required for set_status action")
 			return
 		}
-		result, err := h.db.Tickets().UpdateMany(ctx, filter, bson.M{"$set": bson.M{"status": req.Status, "updated_at": time.Now()}})
+		if !validTicketStatus(models.TicketStatus(req.Status)) {
+			writeError(w, http.StatusBadRequest, "INVALID_STATUS", fmt.Sprintf("unknown status %q", req.Status))
+			return
+		}
+		now := time.Now()
+		var update any
+		if models.TicketStatus(req.Status) == models.TicketStatusClosed {
+			update = mongo.Pipeline{
+				bson.D{{Key: "$set", Value: bson.D{
+					{Key: "status", Value: models.TicketStatusClosed},
+					{Key: "updated_at", Value: now},
+					{Key: "closed_at", Value: bson.D{{Key: "$cond", Value: bson.A{
+						bson.D{{Key: "$and", Value: bson.A{
+							bson.D{{Key: "$eq", Value: bson.A{"$status", models.TicketStatusClosed}}},
+							bson.D{{Key: "$ne", Value: bson.A{"$closed_at", nil}}},
+						}}},
+						"$closed_at",
+						now,
+					}}}},
+				}}},
+			}
+		} else {
+			update = bson.M{
+				"$set":   bson.M{"status": req.Status, "updated_at": now},
+				"$unset": bson.M{"closed_at": ""},
+			}
+		}
+		result, err := h.db.Tickets().UpdateMany(ctx, filter, update)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "DB_ERROR", err.Error())
 			return
