@@ -97,6 +97,9 @@ func main() {
 	if err := db.ResetGuessableOIDCPasswords(backfillCtx); err != nil {
 		slog.Error("failed to replace guessable single sign-on passwords; retrying at next start", "error", err)
 	}
+	if err := db.BackfillClosedAt(backfillCtx); err != nil {
+		slog.Error("failed to backfill closed_at on closed cases", "error", err)
+	}
 	cancelBackfill()
 
 	apiRouter := api.NewRouter(db)
@@ -131,11 +134,16 @@ func main() {
 	stopPoller := make(chan struct{})
 	go pollEmails(db, stopPoller)
 
+	// Start background retention worker
+	stopRetention := make(chan struct{})
+	go runRetention(db, stopRetention)
+
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
 
 	close(stopPoller)
+	close(stopRetention)
 	slog.Info("shutting down server")
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer shutdownCancel()
@@ -206,6 +214,33 @@ func pollEmails(db *store.DB, stop <-chan struct{}) {
 		case <-stop:
 			return
 		case <-time.After(minInterval):
+		}
+	}
+}
+
+func runRetention(db *store.DB, stop <-chan struct{}) {
+	const retentionInterval = time.Hour
+
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+		result, err := api.RunRetention(ctx, db, time.Now())
+		cancel()
+		if err != nil {
+			slog.Error("retention sweep failed", "error", err)
+		} else if result.Deleted > 0 || result.Failed > 0 {
+			slog.Info("retention sweep finished",
+				"days", result.Days,
+				"matched", result.Matched,
+				"deleted", result.Deleted,
+				"mail_purged", result.MailPurged,
+				"failed", result.Failed,
+			)
+		}
+
+		select {
+		case <-stop:
+			return
+		case <-time.After(retentionInterval):
 		}
 	}
 }

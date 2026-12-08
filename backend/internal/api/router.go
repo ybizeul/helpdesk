@@ -73,6 +73,7 @@ func NewRouter(db *store.DB) http.Handler {
 	mux.HandleFunc("PUT /api/v1/settings/llm", h.updateLLMSettings)
 	mux.HandleFunc("PUT /api/v1/settings/hupload", h.updateHuploadSettings)
 	mux.HandleFunc("PUT /api/v1/settings/auth", h.updateAuthSettings)
+	mux.HandleFunc("PUT /api/v1/settings/retention", h.updateRetentionSettings)
 
 	// Dashboard
 	mux.HandleFunc("GET /api/v1/stats", h.getStats)

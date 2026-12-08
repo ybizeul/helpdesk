@@ -544,15 +544,19 @@ func (h *handlers) anonymizeCase(ctx context.Context, t models.Ticket, now time.
 	for i, m := range t.Messages {
 		messages[i] = models.Message{From: erasedPlaceholder, Private: m.Private, CreatedAt: m.CreatedAt}
 	}
+	set := bson.M{
+		"subject":   erasedPlaceholder,
+		"requester": models.Requester{Email: fmt.Sprintf("erased-%d@erased.invalid", t.Number)},
+		"messages":  messages,
+		"status":    models.TicketStatusClosed,
+		"unread":    false,
+		"erased_at": now,
+	}
+	if t.Status != models.TicketStatusClosed || t.ClosedAt == nil {
+		set["closed_at"] = now
+	}
 	_, err = h.db.Tickets().UpdateByID(ctx, oid, bson.M{
-		"$set": bson.M{
-			"subject":   erasedPlaceholder,
-			"requester": models.Requester{Email: fmt.Sprintf("erased-%d@erased.invalid", t.Number)},
-			"messages":  messages,
-			"status":    models.TicketStatusClosed,
-			"unread":    false,
-			"erased_at": now,
-		},
+		"$set": set,
 		"$unset": bson.M{
 			"email_thread_id": "",
 			"thread_topic":    "",

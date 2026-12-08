@@ -399,7 +399,8 @@ func (h *handlers) updateTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, ok := h.requireTicketAccess(w, r, oid); !ok {
+	ticket, ok := h.requireTicketAccess(w, r, oid)
+	if !ok {
 		return
 	}
 
@@ -408,13 +409,25 @@ func (h *handlers) updateTicket(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "INVALID_JSON", err.Error())
 		return
 	}
-	updates, err := ticketUpdateFields(body, time.Now())
+	now := time.Now()
+	updates, err := ticketUpdateFields(body, now)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "INVALID_UPDATE", err.Error())
 		return
 	}
 
-	result, err := h.db.Tickets().UpdateByID(ctx, oid, bson.M{"$set": updates})
+	updateDoc := bson.M{"$set": updates}
+	if body.Status != nil {
+		if *body.Status == models.TicketStatusClosed {
+			if ticket.Status != models.TicketStatusClosed || ticket.ClosedAt == nil {
+				updates["closed_at"] = now
+			}
+		} else {
+			updateDoc["$unset"] = bson.M{"closed_at": ""}
+		}
+	}
+
+	result, err := h.db.Tickets().UpdateByID(ctx, oid, updateDoc)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "DB_ERROR", err.Error())
 		return
@@ -698,8 +711,9 @@ func (h *handlers) replyTicket(w http.ResponseWriter, r *http.Request) {
 	}
 
 	_, err = h.db.Tickets().UpdateByID(ctx, oid, bson.M{
-		"$push": bson.M{"messages": msg},
-		"$set":  setFields,
+		"$push":  bson.M{"messages": msg},
+		"$set":   setFields,
+		"$unset": bson.M{"closed_at": ""},
 	})
 	if err != nil {
 		var ids []bson.ObjectID
@@ -978,7 +992,8 @@ func (h *handlers) changeTicketStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, ok := h.requireTicketAccess(w, r, oid); !ok {
+	ticket, ok := h.requireTicketAccess(w, r, oid)
+	if !ok {
 		return
 	}
 
@@ -989,10 +1004,23 @@ func (h *handlers) changeTicketStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "INVALID_JSON", err.Error())
 		return
 	}
+	if !validTicketStatus(body.Status) {
+		writeError(w, http.StatusBadRequest, "INVALID_STATUS", fmt.Sprintf("unknown status %q", body.Status))
+		return
+	}
 
-	result, err := h.db.Tickets().UpdateByID(ctx, oid, bson.M{
-		"$set": bson.M{"status": body.Status, "updated_at": time.Now()},
-	})
+	now := time.Now()
+	set := bson.M{"status": body.Status, "updated_at": now}
+	updateDoc := bson.M{"$set": set}
+	if body.Status == models.TicketStatusClosed {
+		if ticket.Status != models.TicketStatusClosed || ticket.ClosedAt == nil {
+			set["closed_at"] = now
+		}
+	} else {
+		updateDoc["$unset"] = bson.M{"closed_at": ""}
+	}
+
+	result, err := h.db.Tickets().UpdateByID(ctx, oid, updateDoc)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "DB_ERROR", err.Error())
 		return
@@ -1700,7 +1728,34 @@ func (h *handlers) bulkTicketAction(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "MISSING_STATUS", "status is required for set_status action")
 			return
 		}
-		result, err := h.db.Tickets().UpdateMany(ctx, filter, bson.M{"$set": bson.M{"status": req.Status, "updated_at": time.Now()}})
+		if !validTicketStatus(models.TicketStatus(req.Status)) {
+			writeError(w, http.StatusBadRequest, "INVALID_STATUS", fmt.Sprintf("unknown status %q", req.Status))
+			return
+		}
+		now := time.Now()
+		var update any
+		if models.TicketStatus(req.Status) == models.TicketStatusClosed {
+			update = mongo.Pipeline{
+				bson.D{{Key: "$set", Value: bson.D{
+					{Key: "status", Value: models.TicketStatusClosed},
+					{Key: "updated_at", Value: now},
+					{Key: "closed_at", Value: bson.D{{Key: "$cond", Value: bson.A{
+						bson.D{{Key: "$and", Value: bson.A{
+							bson.D{{Key: "$eq", Value: bson.A{"$status", models.TicketStatusClosed}}},
+							bson.D{{Key: "$ne", Value: bson.A{"$closed_at", nil}}},
+						}}},
+						"$closed_at",
+						now,
+					}}}},
+				}}},
+			}
+		} else {
+			update = bson.M{
+				"$set":   bson.M{"status": req.Status, "updated_at": now},
+				"$unset": bson.M{"closed_at": ""},
+			}
+		}
+		result, err := h.db.Tickets().UpdateMany(ctx, filter, update)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "DB_ERROR", err.Error())
 			return

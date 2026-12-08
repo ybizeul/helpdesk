@@ -115,6 +115,7 @@ func (h *handlers) getSettings(w http.ResponseWriter, r *http.Request) {
 		"llm":                s.LLM,
 		"hupload":            s.Hupload,
 		"auth":               s.Auth,
+		"retention":          s.Retention,
 		"updated_at":         s.UpdatedAt,
 		"debug":              os.Getenv("DEBUG") != "",
 	}
@@ -172,6 +173,39 @@ func (h *handlers) updateAuthSettings(w http.ResponseWriter, r *http.Request) {
 	_, err := h.db.Settings().UpdateOne(ctx,
 		bson.M{"_id": "global"},
 		bson.M{"$set": bson.M{"auth": auth, "updated_at": time.Now()}},
+		options.UpdateOne().SetUpsert(true),
+	)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "DB_ERROR", err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *handlers) updateRetentionSettings(w http.ResponseWriter, r *http.Request) {
+	if !requireAdmin(r) {
+		writeError(w, http.StatusForbidden, "FORBIDDEN", "admin role required")
+		return
+	}
+
+	ctx := r.Context()
+
+	var retention models.RetentionSettings
+	if err := readJSON(r, &retention); err != nil {
+		writeError(w, http.StatusBadRequest, "INVALID_JSON", err.Error())
+		return
+	}
+	if retention.Enabled && retention.Days < 1 {
+		writeError(w, http.StatusBadRequest, "RETENTION_INVALID_DAYS", "days must be at least 1 when retention is enabled")
+		return
+	}
+	if retention.Days < 0 {
+		retention.Days = 0
+	}
+
+	_, err := h.db.Settings().UpdateOne(ctx,
+		bson.M{"_id": "global"},
+		bson.M{"$set": bson.M{"retention": retention, "updated_at": time.Now()}},
 		options.UpdateOne().SetUpsert(true),
 	)
 	if err != nil {

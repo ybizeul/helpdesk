@@ -191,6 +191,7 @@ The `email` object has `imap_host`, `imap_port`, `imap_tls`, `imap_user`, `imap_
 | `PUT /settings/general` | **Admin.** `{"site_name": "...", "website_url": "..."}`. |
 | `PUT /settings/notifications` | **Admin.** `{"pushover_app_token": "..."}`. Empty removes it. |
 | `PUT /settings/hupload` | **Admin.** `{"website_url", "api_key", "share_message"}`. |
+| `PUT /settings/retention` | **Admin.** `{"enabled": true, "days": 90}`. `days` must be at least 1 when enabled, or `400 RETENTION_INVALID_DAYS`. See [Case retention](./guide/retention). |
 | `PUT /settings/auth` | **Admin.** OIDC settings: `oidc_enabled`, `disable_local_login`, `oidc_issuer`, `oidc_client_id`, `oidc_client_secret`, `oidc_admin_group`. |
 | `GET /settings/auth/oidc-callback` | **Admin.** `{"callback_endpoint": "..."}`, the redirect URI to register. |
 | `PUT /settings/llm` | **Admin.** Stores LLM settings. Reserved: the web app does not use them yet. |

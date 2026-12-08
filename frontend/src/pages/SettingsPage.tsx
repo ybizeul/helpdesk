@@ -56,7 +56,14 @@ export function SettingsPage({ onSiteNameChange, mailboxes: propMailboxes = [], 
     setLoadError(null)
 
     api.settings.get().then((s: any) => {
-      setSettings({ ...s, hupload: s?.hupload || {} })
+      setSettings({
+        ...s,
+        hupload: s?.hupload || {},
+        retention: {
+          enabled: s?.retention?.enabled ?? false,
+          days: s?.retention?.days || 90,
+        },
+      })
     }).catch((err: any) => {
       setLoadError(err?.message || 'Failed to load settings')
     }).finally(() => {
@@ -100,6 +107,17 @@ export function SettingsPage({ onSiteNameChange, mailboxes: propMailboxes = [], 
     }
   }
 
+  const saveRetention = async () => {
+    try {
+      const enabled = settings.retention?.enabled ?? false
+      const days = Number(settings.retention?.days) || 0
+      await api.settings.updateRetention({ enabled, days })
+      notifications.show({ title: 'Saved', message: 'Retention settings updated', color: 'green' })
+    } catch (e: any) {
+      notifications.show({ title: 'Error', message: e.message, color: 'red' })
+    }
+  }
+
   const createMailbox = async () => {
     if (!newMailboxName.trim()) return
     try {
@@ -138,6 +156,9 @@ export function SettingsPage({ onSiteNameChange, mailboxes: propMailboxes = [], 
   const updateHupload = (field: string, value: any) =>
     setSettings({ ...settings, hupload: { ...settings.hupload, [field]: value } })
 
+  const updateRetention = (field: string, value: any) =>
+    setSettings({ ...settings, retention: { ...settings.retention, [field]: value } })
+
   const callbackURL = oidcCallbackEndpoint ? new URL(oidcCallbackEndpoint, window.location.origin).toString() : ''
 
   return (
@@ -153,6 +174,7 @@ export function SettingsPage({ onSiteNameChange, mailboxes: propMailboxes = [], 
               <Tabs.Tab value="notifications">Notifications</Tabs.Tab>
               <Tabs.Tab value="auth">OIDC</Tabs.Tab>
               <Tabs.Tab value="hupload">Hupload</Tabs.Tab>
+              <Tabs.Tab value="retention">Retention</Tabs.Tab>
               <Tabs.Tab value="tools">Tools</Tabs.Tab>
             </Tabs.List>
 
@@ -257,6 +279,27 @@ export function SettingsPage({ onSiteNameChange, mailboxes: propMailboxes = [], 
                   onChange={(e) => updateHupload('share_message', e.currentTarget.value)}
                 />
                 <Group><Button onClick={saveHupload}>Save Hupload Settings</Button></Group>
+              </Stack>
+            </Tabs.Panel>
+
+            <Tabs.Panel value="retention" pt="md">
+              <Stack maw={500}>
+                <Switch
+                  label="Enable case retention"
+                  description="When disabled, closed cases are kept forever. When enabled, closed cases and their messages on mail servers are permanently deleted after the configured number of days. Reopening a case resets the timer."
+                  checked={settings.retention?.enabled ?? false}
+                  onChange={(e) => updateRetention('enabled', e.currentTarget.checked)}
+                />
+                <NumberInput
+                  label="Delete closed cases after (days)"
+                  description="Number of days a case remains closed before it is permanently deleted."
+                  min={1}
+                  allowDecimal={false}
+                  disabled={!(settings.retention?.enabled ?? false)}
+                  value={settings.retention?.days ?? 90}
+                  onChange={(v) => updateRetention('days', typeof v === 'number' ? v : Number(v) || 0)}
+                />
+                <Group><Button onClick={saveRetention}>Save Retention Settings</Button></Group>
               </Stack>
             </Tabs.Panel>
 

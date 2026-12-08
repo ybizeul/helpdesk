@@ -33,6 +33,7 @@ The code calls a case a *ticket*, and a regular user an *agent*. The web app cal
 | `email_thread_id` | string | `Message-ID` of the email that opened the case. |
 | `thread_topic`, `thread_index` | string | Outlook threading headers. |
 | `hupload_share`, `hupload_url` | string | The case's upload share. See [Hupload](./guide/hupload). |
+| `closed_at` | date | Set when the case becomes `closed`, and cleared when it stops being closed. Used by [case retention](./guide/retention). Missing on cases that are not closed. |
 | `erased_at` | date | Set when the customer's data was erased but the case was kept. See [Customer data](./guide/customer-data). |
 | `created_at`, `updated_at` | date | |
 
@@ -57,6 +58,7 @@ Each entry of `messages`:
 | --- | --- |
 | `number` | Unique, sparse. |
 | `status`, `updated_at` (descending) | |
+| `status`, `closed_at` (ascending) | Used by case retention. |
 | `assignee_id`, `email_thread_id`, `requester.email`, `mailbox_id` | One index each. |
 | `subject`, `requester.name`, `requester.email`, `tags`, `messages.body` | Text index `tickets_text`, no language (so no stemming), with weights 10, 5, 8, 4 and 1. This is what [word search](./guide/search) uses. |
 
@@ -124,6 +126,7 @@ A single document, `_id: "global"`.
 | `pushover_app_token` | |
 | `hupload` | `website_url`, `api_key`, `share_message`. |
 | `auth` | `oidc_enabled`, `disable_local_login`, `oidc_issuer`, `oidc_client_id`, `oidc_client_secret`, `oidc_admin_group`. |
+| `retention` | `enabled` and `days`. See [Case retention](./guide/retention). |
 | `llm` | Reserved. Not used by the web app. |
 | `ticket_utf8_sanitized_at` | Set once the start-up text repair has finished. |
 | `updated_at` | |

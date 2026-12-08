@@ -78,6 +78,7 @@ type Ticket struct {
 	Unread        bool           `bson:"unread" json:"unread"`
 	CreatedAt     time.Time      `bson:"created_at" json:"created_at"`
 	UpdatedAt     time.Time      `bson:"updated_at" json:"updated_at"`
+	ClosedAt      *time.Time     `bson:"closed_at,omitempty" json:"closed_at,omitempty"`
 	// ErasedAt is set when the customer's data was removed from the case but
 	// the case itself was kept for statistics.
 	ErasedAt *time.Time `bson:"erased_at,omitempty" json:"erased_at,omitempty"`
@@ -186,15 +187,21 @@ type AuthSettings struct {
 	GroupRoleMappings map[string]string `bson:"group_role_mappings,omitempty" json:"group_role_mappings,omitempty"`
 }
 
+type RetentionSettings struct {
+	Enabled bool `bson:"enabled" json:"enabled"`
+	Days    int  `bson:"days" json:"days"`
+}
+
 type Settings struct {
-	ID               string          `bson:"_id" json:"id"`
-	SiteName         string          `bson:"site_name,omitempty" json:"site_name,omitempty"`
-	WebsiteURL       string          `bson:"website_url,omitempty" json:"website_url,omitempty"`
-	PushoverAppToken string          `bson:"pushover_app_token,omitempty" json:"pushover_app_token,omitempty"`
-	LLM              LLMSettings     `bson:"llm" json:"llm"`
-	Hupload          HuploadSettings `bson:"hupload" json:"hupload"`
-	Auth             AuthSettings    `bson:"auth" json:"auth"`
-	UpdatedAt        time.Time       `bson:"updated_at" json:"updated_at"`
+	ID               string            `bson:"_id" json:"id"`
+	SiteName         string            `bson:"site_name,omitempty" json:"site_name,omitempty"`
+	WebsiteURL       string            `bson:"website_url,omitempty" json:"website_url,omitempty"`
+	PushoverAppToken string            `bson:"pushover_app_token,omitempty" json:"pushover_app_token,omitempty"`
+	LLM              LLMSettings       `bson:"llm" json:"llm"`
+	Hupload          HuploadSettings   `bson:"hupload" json:"hupload"`
+	Auth             AuthSettings      `bson:"auth" json:"auth"`
+	Retention        RetentionSettings `bson:"retention" json:"retention"`
+	UpdatedAt        time.Time         `bson:"updated_at" json:"updated_at"`
 }
 
 type Mailbox struct {

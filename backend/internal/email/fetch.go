@@ -371,8 +371,9 @@ func fetchEmailsOnce(ctx context.Context, cfg models.EmailSettings, db TicketSto
 				newStatus = models.TicketStatusActive
 			}
 			update := bson.M{
-				"$push": bson.M{"messages": newMsg},
-				"$set":  bson.M{"updated_at": date, "status": newStatus, "unread": true},
+				"$push":  bson.M{"messages": newMsg},
+				"$set":   bson.M{"updated_at": date, "status": newStatus, "unread": true},
+				"$unset": bson.M{"closed_at": ""},
 			}
 			// Backfill requester name if not yet recorded
 			if existingTicket.Requester.Name == "" && fromName != "" {

@@ -50,6 +50,8 @@ Every case has one of five statuses. Click the status badge in the case header t
 
 A customer's reply changes the status whatever it was, `closed` and `parked` included. You never need to reopen a case by hand when the customer answers. A private note changes nothing.
 
+A case's closed timer starts when it becomes `closed`. Any change to a case that is not closed, such as a reply, a customer's email or a new status, clears the timer. Closing it again starts the timer over. This matters only when [case retention](./retention) is on.
+
 ## Merging cases
 
 Customers sometimes write twice about the same problem, or a new thread starts when the old one should have continued. **Merge** combines the cases into one.

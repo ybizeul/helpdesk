@@ -39,6 +39,7 @@ Admins configure Helpdesk in **Settings**. The top part, **Global**, has tabs. M
 | **Notifications** | **Pushover API token**: the application token for all users. | [Notifications](./guide/notifications#pushover) |
 | **OIDC** | Single sign-on: endpoint, client id and secret, **Admin Group Name**, and the option to turn off password sign-in. Shows the **Callback URL**. | [Sign-in, OIDC and passkeys](./guide/authentication) |
 | **Hupload** | Website URL, API key and share message. | [Hupload](./guide/hupload) |
+| **Retention** | Whether closed cases are deleted, and after how many days. Off by default. | [Case retention](./guide/retention) |
 | **Tools** | **Re-parse all emails**: reads the stored original emails of all cases again, and rebuilds their text, HTML, attachments and thread topic. Not done at start. | |
 
 ### Mailboxes

@@ -37,7 +37,7 @@ Helpdesk does a focused job, and it has edges. This page lists the ones that mos
 - **Secrets are stored as typed.** Mailbox passwords, the OIDC client secret and API keys are kept in MongoDB without encryption. Protect the database and its [backups](./backups).
 - **Slow start on a large database.** At every start, before it listens, Helpdesk parses again the original email of every message. Plan for a longer start as your history grows.
 - **The image is `linux/amd64`.** On an ARM machine, run a release binary, or let Docker emulate.
-- **No automatic archiving.** Closed cases stay in the database. Plan the size of your storage accordingly, since attachments and original emails are in MongoDB.
+- **Closed cases are kept unless retention is on.** With retention disabled (the default), closed cases stay in the database. Turn on [case retention](./retention) to delete them after a set number of days. Plan the size of your storage accordingly, since attachments and original emails are in MongoDB.
 
 ## Next
 

@@ -445,6 +445,7 @@ func (db *DB) EnsureIndexes(ctx context.Context) error {
 	}{
 		{"tickets", mongo.IndexModel{Keys: bson.D{{Key: "number", Value: 1}}, Options: options.Index().SetUnique(true).SetSparse(true)}},
 		{"tickets", mongo.IndexModel{Keys: bson.D{{Key: "status", Value: 1}, {Key: "updated_at", Value: -1}}}},
+		{"tickets", mongo.IndexModel{Keys: bson.D{{Key: "status", Value: 1}, {Key: "closed_at", Value: 1}}}},
 		{"tickets", mongo.IndexModel{Keys: bson.D{{Key: "assignee_id", Value: 1}}}},
 		{"tickets", mongo.IndexModel{Keys: bson.D{{Key: "email_thread_id", Value: 1}}}},
 		{"tickets", mongo.IndexModel{Keys: bson.D{{Key: "requester.email", Value: 1}}}},
@@ -687,6 +688,27 @@ func (db *DB) BackfillRequesterNames(ctx context.Context) error {
 	}
 	if count > 0 {
 		slog.Info("backfilled requester names", "count", count)
+	}
+	return nil
+}
+
+// BackfillClosedAt sets closed_at to updated_at for closed tickets that were
+// closed before closed_at was tracked.
+func (db *DB) BackfillClosedAt(ctx context.Context) error {
+	res, err := db.Tickets().UpdateMany(ctx,
+		bson.M{
+			"status":    models.TicketStatusClosed,
+			"closed_at": bson.M{"$exists": false},
+		},
+		mongo.Pipeline{
+			bson.D{{Key: "$set", Value: bson.D{{Key: "closed_at", Value: "$updated_at"}}}},
+		},
+	)
+	if err != nil {
+		return err
+	}
+	if res.ModifiedCount > 0 {
+		slog.Info("backfilled closed_at on closed tickets", "count", res.ModifiedCount)
 	}
 	return nil
 }

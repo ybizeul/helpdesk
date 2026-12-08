@@ -67,6 +67,7 @@ export default defineConfig({
           { text: 'Deployment', link: '/guide/deployment' },
           { text: 'Backups', link: '/guide/backups' },
           { text: 'Customer data (export and erase)', link: '/guide/customer-data' },
+          { text: 'Case retention', link: '/guide/retention' },
           { text: 'Troubleshooting', link: '/guide/troubleshooting' },
           { text: 'Known limits', link: '/guide/known-limits' },
         ],

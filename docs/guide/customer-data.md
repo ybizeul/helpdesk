@@ -66,4 +66,4 @@ Each export and erasure is written to the `audit_log` collection with the date, 
 
 ## Retention
 
-Helpdesk does not delete cases by itself after a delay. Until it does, plan a periodic clean-up of old closed cases from the case list (select them, then delete), and see [Known limits](./known-limits).
+Closed cases can be deleted automatically after a set number of days. See [Case retention](./retention). Erasing a customer is still a separate, immediate action, and it is the way to remove one customer's data on request.

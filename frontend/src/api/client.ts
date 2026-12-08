@@ -131,6 +131,7 @@ export const api = {
     updateLLM: (data: any) => request<void>('/settings/llm', { method: 'PUT', body: JSON.stringify(data) }),
     updateHupload: (data: { website_url: string; api_key: string; share_message?: string }) => request<void>('/settings/hupload', { method: 'PUT', body: JSON.stringify(data) }),
     updateAuth: (data: any) => request<void>('/settings/auth', { method: 'PUT', body: JSON.stringify(data) }),
+    updateRetention: (data: { enabled: boolean; days: number }) => request<void>('/settings/retention', { method: 'PUT', body: JSON.stringify(data) }),
   },
   mailboxes: {
     list: () => request<any[]>('/mailboxes'),
