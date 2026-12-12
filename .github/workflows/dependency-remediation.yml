@@ -65,12 +65,6 @@ jobs:
           go get -u=patch ./...
           go mod tidy
 
-      - name: Verify Go backend
-        working-directory: backend
-        run: |
-          go vet ./...
-          go test ./...
-
       - name: Remediate frontend npm dependencies
         if: env.UPGRADE_DEPS == 'true'
         working-directory: frontend
@@ -87,6 +81,23 @@ jobs:
           npm ci
           npm audit fix || true
           npm run build
+
+      # The Go binary embeds the built frontend (cmd/helpdesk/dist). Reuse the
+      # remediated build if it exists, otherwise build it, so Go verification can compile.
+      - name: Embed frontend build for Go verification
+        working-directory: backend
+        run: |
+          if [ ! -d ../frontend/dist ]; then
+            (cd ../frontend && npm ci && npm run build)
+          fi
+          rm -rf cmd/helpdesk/dist
+          cp -r ../frontend/dist cmd/helpdesk/dist
+
+      - name: Verify Go backend
+        working-directory: backend
+        run: |
+          go vet ./...
+          go test ./...
 
       # PRs opened with the default GITHUB_TOKEN do not trigger other workflows,
       # so CI would never run on them. Use a PAT or GitHub App token instead.
