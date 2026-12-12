@@ -1,0 +1,116 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    ":dependencyDashboard",
+    ":semanticCommits"
+  ],
+  "labels": ["dependencies"],
+  "schedule": ["before 6am on monday"],
+  "timezone": "UTC",
+  "prConcurrentLimit": 10,
+  "prHourlyLimit": 4,
+  "osvVulnerabilityAlerts": true,
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "labels": ["security", "dependencies"],
+    "schedule": ["at any time"],
+    "minimumReleaseAge": "0 days"
+  },
+  "postUpdateOptions": [
+    "gomodTidy",
+    "gomodUpdateImportPaths"
+  ],
+  "packageRules": [
+    {
+      "description": "Wait 3 days before opening PRs for non-security updates",
+      "matchUpdateTypes": ["minor", "patch"],
+      "minimumReleaseAge": "3 days"
+    },
+    {
+      "description": "Group Go module minor and patch updates",
+      "matchManagers": ["gomod"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "go dependencies"
+    },
+    {
+      "description": "Track Go toolchain version in go.mod",
+      "matchManagers": ["gomod"],
+      "matchDepNames": ["go"],
+      "groupName": "go toolchain",
+      "labels": ["dependencies", "toolchain"]
+    },
+    {
+      "description": "Group Mantine packages",
+      "matchManagers": ["npm"],
+      "matchPackageNames": ["/^@mantine\\//"],
+      "groupName": "mantine"
+    },
+    {
+      "description": "Group TipTap packages",
+      "matchManagers": ["npm"],
+      "matchPackageNames": ["/^@tiptap\\//"],
+      "groupName": "tiptap"
+    },
+    {
+      "description": "Group React packages",
+      "matchManagers": ["npm"],
+      "matchPackageNames": ["react", "react-dom", "@types/react", "@types/react-dom"],
+      "groupName": "react"
+    },
+    {
+      "description": "Group frontend lint and TypeScript tooling",
+      "matchManagers": ["npm"],
+      "matchFileNames": ["frontend/package.json"],
+      "matchPackageNames": [
+        "eslint",
+        "/^@eslint\\//",
+        "/^eslint-plugin-/",
+        "typescript-eslint",
+        "typescript",
+        "globals",
+        "@types/node"
+      ],
+      "groupName": "frontend lint & typescript"
+    },
+    {
+      "description": "Group docs dependencies",
+      "matchManagers": ["npm"],
+      "matchFileNames": ["docs/package.json"],
+      "groupName": "docs dependencies"
+    },
+    {
+      "description": "Group GitHub Actions minor and patch updates",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "github-actions"
+    },
+    {
+      "description": "Label Dockerfile base image updates",
+      "matchManagers": ["dockerfile"],
+      "labels": ["dependencies", "docker"]
+    }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Track Node.js version in GitHub Actions workflows",
+      "managerFilePatterns": ["/^\\.github/workflows/.*\\.ya?ml$/"],
+      "matchStrings": [
+        "node-version:\\s*['\"]?(?<currentValue>\\d+(?:\\.\\d+)*)['\"]?"
+      ],
+      "depNameTemplate": "node",
+      "datasourceTemplate": "node-version"
+    },
+    {
+      "customType": "regex",
+      "description": "Track GoReleaser version in GitHub Actions workflows",
+      "managerFilePatterns": ["/^\\.github/workflows/release\\.ya?ml$/"],
+      "matchStrings": [
+        "version:\\s*['\"]~>\\s*(?<currentValue>v\\d+\\.\\d+(?:\\.\\d+)?)['\"]"
+      ],
+      "depNameTemplate": "goreleaser/goreleaser",
+      "datasourceTemplate": "github-releases"
+    }
+  ]
+}
