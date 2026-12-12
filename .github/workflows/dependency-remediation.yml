@@ -65,12 +65,13 @@ jobs:
           go get -u=patch ./...
           go mod tidy
 
-      - name: Remediate frontend npm dependencies
+      # npm audit fix is intentionally not run for the frontend: it can leave
+      # mismatched @tiptap packages and break the build. Renovate handles npm updates.
+      - name: Verify frontend build
         if: env.UPGRADE_DEPS == 'true'
         working-directory: frontend
         run: |
           npm ci
-          npm audit fix || true
           npm run build
 
       # Report-only until existing lint errors (no-explicit-any) are fixed.
@@ -128,7 +129,7 @@ jobs:
             ### Changes included
             - Updated Go toolchain version in `backend/go.mod` (if a newer stable release was available)
             - Applied Go patch updates and ran `go mod tidy`
-            - Ran `npm audit fix` in `frontend/` and `docs/`
+            - Ran `npm audit fix` in `docs/` (frontend npm updates are left to Renovate)
             - Verified `go test`, frontend build, and docs build
             - `go vet` and frontend lint are report-only until pre-existing issues are fixed
           labels: |
