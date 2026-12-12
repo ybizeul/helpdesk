@@ -88,10 +88,15 @@ jobs:
           npm audit fix || true
           npm run build
 
+      # PRs opened with the default GITHUB_TOKEN do not trigger other workflows,
+      # so CI would never run on them. Use a PAT or GitHub App token instead.
+      # Set the DEPENDENCY_BOT_TOKEN repository secret (fine-grained PAT with
+      # Contents: read/write and Pull requests: read/write). Falls back to
+      # GITHUB_TOKEN if the secret is not set, in which case CI will not run.
       - name: Create Remediation Pull Request
         uses: peter-evans/create-pull-request@v7
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          token: ${{ secrets.DEPENDENCY_BOT_TOKEN || secrets.GITHUB_TOKEN }}
           commit-message: "chore(deps): remediate toolchain and dependency vulnerabilities"
           branch: chore/dependency-remediation
           delete-branch: true
