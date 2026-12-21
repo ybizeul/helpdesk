@@ -31,7 +31,7 @@ jobs:
       UPGRADE_TOOLCHAIN: ${{ inputs.upgrade_toolchain != false }}
       UPGRADE_DEPS: ${{ inputs.upgrade_deps != false }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-go@v5
         with:
