@@ -74,6 +74,14 @@
       "groupName": "frontend lint & typescript"
     },
     {
+      "description": "Hold TypeScript major updates until typescript-eslint supports TypeScript 7",
+      "matchManagers": ["npm"],
+      "matchFileNames": ["frontend/package.json"],
+      "matchPackageNames": ["typescript"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
       "description": "Group docs dependencies",
       "matchManagers": ["npm"],
       "matchFileNames": ["docs/package.json"],
