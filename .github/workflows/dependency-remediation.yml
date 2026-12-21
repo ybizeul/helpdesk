@@ -116,7 +116,7 @@ jobs:
       # Contents: read/write and Pull requests: read/write). Falls back to
       # GITHUB_TOKEN if the secret is not set, in which case CI will not run.
       - name: Create Remediation Pull Request
-        uses: peter-evans/create-pull-request@v7
+        uses: peter-evans/create-pull-request@v8
         with:
           token: ${{ secrets.DEPENDENCY_BOT_TOKEN || secrets.GITHUB_TOKEN }}
           commit-message: "chore(deps): remediate toolchain and dependency vulnerabilities"
