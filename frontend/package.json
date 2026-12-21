@@ -16,7 +16,7 @@
     "@mantine/hooks": "^9.0.2",
     "@mantine/notifications": "^9.0.2",
     "@mantine/tiptap": "^9.0.2",
-    "@simplewebauthn/browser": "^13.3.0",
+    "@simplewebauthn/browser": "^14.0.0",
     "@tabler/icons-react": "^3.41.1",
     "@tiptap/extension-image": "^3.35.2",
     "@tiptap/extension-link": "^3.35.2",
