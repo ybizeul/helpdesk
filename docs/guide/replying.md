@@ -33,10 +33,11 @@ A [private note](#private-notes) cannot have files. For files the customer needs
 | Button | What it does |
 | --- | --- |
 | **Reply** | Sends the message, and sets the status to `waiting`. |
+| **Reply & Leave Active** | Sends the message, and sets the status to `active`, even if the email could not be sent. |
 | **Reply & Close** | Sends the message, and sets the status to `closed`, even if the email could not be sent. Not shown on a case that is already closed. |
 | **Add Private Note** | Saves the text as a [private note](#private-notes) and sends nothing. |
 
-On a phone, the buttons are icons: a note, a send arrow, and a send arrow with a **C** for **Reply & Close**.
+On a phone, the buttons are icons: a note, a send arrow, a send arrow with an **A** for **Reply & Leave Active**, and a send arrow with a **C** for **Reply & Close**.
 
 When you send a reply, in this order:
 

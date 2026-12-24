@@ -8,7 +8,7 @@ import Image from '@tiptap/extension-image'
 import Placeholder from '@tiptap/extension-placeholder'
 import { RichTextEditor } from '@mantine/tiptap'
 import { Button, Group, Box, Pill } from '@mantine/core'
-import { IconNotes, IconSend, IconCircleLetterCFilled, IconMobiledata, IconPaperclip } from '@tabler/icons-react'
+import { IconNotes, IconSend, IconCircleLetterAFilled, IconCircleLetterCFilled, IconMobiledata, IconPaperclip } from '@tabler/icons-react'
 import { useMediaQuery } from '@mantine/hooks'
 import { notifications } from '@mantine/notifications'
 import '@mantine/tiptap/styles.css'
@@ -124,6 +124,7 @@ async function normalizeBlobImageSources(html: string): Promise<string> {
 
 interface ReplyEditorProps {
   onSend: (html: string, text: string, files: File[]) => void | Promise<void>
+  onSendAndLeaveActive?: (html: string, text: string, files: File[]) => void | Promise<void>
   onSendAndClose?: (html: string, text: string, files: File[]) => void | Promise<void>
   onAddNote?: (html: string, text: string) => void | Promise<void>
   signature?: string
@@ -131,7 +132,7 @@ interface ReplyEditorProps {
   onInsertHuploadShare?: () => Promise<string>
 }
 
-export function ReplyEditor({ onSend, onSendAndClose, onAddNote, signature, showHuploadControl, onInsertHuploadShare }: ReplyEditorProps) {
+export function ReplyEditor({ onSend, onSendAndLeaveActive, onSendAndClose, onAddNote, signature, showHuploadControl, onInsertHuploadShare }: ReplyEditorProps) {
   const isMobile = useMediaQuery('(max-width: 768px)')
   const initialContent = signature ? `<p></p><p>--</p>${signature}` : ''
   const [isInsertingHupload, setIsInsertingHupload] = useState(false)
@@ -247,6 +248,8 @@ export function ReplyEditor({ onSend, onSendAndClose, onAddNote, signature, show
   }
 
   const handleSend = () => submit(onSend)
+
+  const handleSendAndLeaveActive = () => submit(onSendAndLeaveActive)
 
   const handleSendAndClose = () => submit(onSendAndClose)
 
@@ -368,6 +371,11 @@ export function ReplyEditor({ onSend, onSendAndClose, onAddNote, signature, show
                   <IconSend size={14} /><span style={{ fontSize: 10, margin: '0 1px' }}>+</span><IconCircleLetterCFilled size={14} />
                 </Button>
               )}
+              {onSendAndLeaveActive && (
+                <Button size="sm" px="xs" onClick={handleSendAndLeaveActive}>
+                  <IconSend size={14} /><span style={{ fontSize: 10, margin: '0 1px' }}>+</span><IconCircleLetterAFilled size={14} />
+                </Button>
+              )}
               <Button size="sm" px="xs" onClick={handleSend}>
                 <IconSend size={16} />
               </Button>
@@ -377,6 +385,11 @@ export function ReplyEditor({ onSend, onSendAndClose, onAddNote, signature, show
               {onSendAndClose && (
                 <Button variant="default" onClick={handleSendAndClose}>
                   Reply &amp; Close
+                </Button>
+              )}
+              {onSendAndLeaveActive && (
+                <Button variant="default" onClick={handleSendAndLeaveActive}>
+                  Reply &amp; Leave Active
                 </Button>
               )}
               <Button onClick={handleSend}>
