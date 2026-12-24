@@ -45,6 +45,7 @@ Every case has one of five statuses. Click the status badge in the case header t
 | A customer writes to a case that has no owner | `unassigned` |
 | Someone takes or is assigned an `unassigned` case | `active` |
 | Someone sends a reply | `waiting` |
+| Someone presses **Reply & Leave Active** | `active` |
 | Someone presses **Reply & Close** | `closed` |
 | Someone creates a case with **New** and writes a message | `waiting` |
 

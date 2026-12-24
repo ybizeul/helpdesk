@@ -375,6 +375,26 @@ export function TicketDetailPage({ ticketId: propId, onBack, onTicketUpdate, onN
     onTicketUpdate?.()
   }
 
+  const handleSendAndLeaveActive = async (html: string, text: string, files: File[] = []) => {
+    if (!id) return
+    const result = await api.tickets.reply(id, { body: text, html }, files)
+    let active = true
+    try {
+      await api.tickets.setStatus(id, 'active')
+    } catch (e: any) {
+      // The reply is already saved, so report this here instead of failing the whole send.
+      active = false
+      notifications.show({ title: 'Could not set case active', message: e?.message || 'Failed to update status', color: 'red' })
+    }
+    if (result.send_error) {
+      notifications.show({ title: 'Send failed', message: result.send_error, color: 'red' })
+    } else {
+      notifications.show({ title: active ? 'Reply sent & left active' : 'Reply sent', message: 'Email delivered successfully', color: 'green' })
+    }
+    api.tickets.get(id).then(setTicket)
+    onTicketUpdate?.()
+  }
+
   const refreshSharedFiles = useCallback(async (ticketId: string) => {
     setSharedFilesLoading(true)
     try {
@@ -836,6 +856,7 @@ export function TicketDetailPage({ ticketId: propId, onBack, onTicketUpdate, onN
           </Box>
           <ReplyEditor
             onSend={handleSend}
+            onSendAndLeaveActive={handleSendAndLeaveActive}
             onSendAndClose={ticket.status !== 'closed' ? handleSendAndClose : undefined}
             onAddNote={handleAddNote}
             signature={signature}
