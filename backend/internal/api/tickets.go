@@ -697,6 +697,11 @@ func (h *handlers) replyTicket(w http.ResponseWriter, r *http.Request) {
 		msg.From = "agent"
 	}
 
+	cc := collectCc(ticket, mb.Email)
+	if len(cc) > 0 {
+		msg.Cc = cc
+	}
+
 	// Set owner to the replying user.
 	claims := ctx.Value(claimsKey).(*jwtClaims)
 	setFields := bson.M{"updated_at": time.Now(), "status": models.TicketStatusWaiting, "owner_id": claims.Sub}
@@ -730,7 +735,6 @@ func (h *handlers) replyTicket(w http.ResponseWriter, r *http.Request) {
 	// Send email via SMTP
 	if mb.Email.SMTPHost != "" {
 		replyHeaders := buildReplyHeaders(ticket)
-		cc := collectCc(ticket, mb.Email)
 		to := formatTicketRequesterAddress(ticket.Requester)
 		generatedID, rawMsg, sendErr := email.SendReply(mb.Email, to, cc, subject, msg.Body, msg.HTML, replyHeaders, outgoingFromUploads(uploads))
 		if sendErr != nil {
@@ -820,8 +824,12 @@ func (h *handlers) retrySend(w http.ResponseWriter, r *http.Request) {
 
 	// Store generated Message-ID and clear send_error on success
 	msgIDFilter := fmt.Sprintf("messages.%d.message_id", body.MessageIndex)
+	setFields := bson.M{msgIDFilter: generatedID}
+	if len(cc) > 0 {
+		setFields[fmt.Sprintf("messages.%d.cc", body.MessageIndex)] = cc
+	}
 	h.db.Tickets().UpdateByID(ctx, oid, bson.M{
-		"$set":   bson.M{msgIDFilter: generatedID},
+		"$set":   setFields,
 		"$unset": bson.M{arrayFilter: ""},
 	})
 	writeJSON(w, http.StatusOK, map[string]string{"status": "sent"})
