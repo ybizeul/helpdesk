@@ -78,6 +78,8 @@ Below the header come the reply editor (see [Replying and private notes](./reply
 
 Each message has a header with its subject, sender, recipients, Cc, and how long ago it arrived. Attachments are listed as links in the header, and images are shown in the message. Click an image to open it larger. Messages you sent are marked with your mailbox's address. Private notes have a red header and a **Private Note** badge.
 
+When a reply includes the earlier conversation, Helpdesk folds it. Press **Show quoted text** below the message to read it. Forwarded Gmail messages, and replies written below or between the quoted lines, are shown in full.
+
 Two small buttons sit on each message:
 
 - **Delete message** removes one message from the case. The source email is moved to the mailbox's Deleted folder, if one is set, so it is not imported again.

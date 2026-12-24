@@ -8,6 +8,7 @@ import { ReplyEditor } from '../components/ReplyEditor'
 import { notifications } from '@mantine/notifications'
 import { useDisclosure, useMediaQuery } from '@mantine/hooks'
 import DOMPurify from 'dompurify'
+import { splitEmailHtml, splitEmailText } from '../utils/emailContent'
 
 const REPLY_PREFIXES = ['Re: ', 'RE: ', 're: ', 'AW: ', 'Aw: ', 'aw: ', 'Fwd: ', 'FWD: ', 'fwd: ', 'WG: ', 'Wg: ', 'SV: ', 'Sv: ', 'VS: ', 'Vs: ', 'TR: ', 'Tr: ']
 
@@ -206,49 +207,62 @@ function touchDistance(t1: { clientX: number; clientY: number }, t2: { clientX: 
   return Math.hypot(dx, dy)
 }
 
+function EmailHtml({ html, onOpenImage }: { html: string; onOpenImage: (src: string) => void }) {
+  const refCallback = useCallback((node: HTMLDivElement | null) => {
+    if (!node) return
+    node.querySelectorAll('a').forEach((link) => {
+      link.target = '_blank'
+      link.rel = 'noopener noreferrer'
+    })
+    node.querySelectorAll('img').forEach((img) => {
+      img.style.cursor = 'pointer'
+    })
+
+    const handleClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null
+      if (!target) return
+      const img = target.closest('img') as HTMLImageElement | null
+      if (!img) return
+      e.preventDefault()
+      e.stopPropagation()
+      const imageUrl = img.currentSrc || img.src || img.getAttribute('src') || ''
+      if (!imageUrl) return
+      onOpenImage(imageUrl)
+    }
+
+    node.addEventListener('click', handleClick)
+    return () => node.removeEventListener('click', handleClick)
+  }, [onOpenImage])
+  return <div className="msg-body" ref={refCallback} style={{ overflowX: 'auto' }} dangerouslySetInnerHTML={{ __html: html }} />
+}
+
 function MessageBody({ msg, isOutgoing, onOpenImage }: { msg: any; isOutgoing?: boolean; onOpenImage: (src: string) => void }) {
   const colorScheme = useComputedColorScheme('light')
-  if (msg.html) {
-    const safe = useMemo(() => {
-      const html = sanitizeHtml(msg.html)
-      const themed = colorScheme === 'dark' ? adaptEmailColorsForDarkMode(html) : html
-      return isOutgoing ? stripSignature(themed) : themed
-    }, [msg.html, isOutgoing, colorScheme])
-    const refCallback = useCallback((node: HTMLDivElement | null) => {
-      if (!node) return
-      node.querySelectorAll('a').forEach((link) => {
-        link.target = '_blank'
-        link.rel = 'noopener noreferrer'
-      })
-      node.querySelectorAll('img').forEach((img) => {
-        img.style.cursor = 'pointer'
-      })
+  const [showQuoted, setShowQuoted] = useState(false)
+  const { visible, quoted } = useMemo(() => {
+    if (!msg.html) {
+      const body = msg.body ?? ''
+      return splitEmailText(isOutgoing ? body.replace(/\n--\n[\s\S]*$/, '') : body)
+    }
+    const html = sanitizeHtml(msg.html)
+    const themed = colorScheme === 'dark' ? adaptEmailColorsForDarkMode(html) : html
+    return splitEmailHtml(isOutgoing ? stripSignature(themed) : themed)
+  }, [msg.html, msg.body, isOutgoing, colorScheme])
 
-      const handleClick = (e: MouseEvent) => {
-        const target = e.target as HTMLElement | null
-        if (!target) return
-        const img = target.closest('img') as HTMLImageElement | null
-        if (!img) return
-        e.preventDefault()
-        e.stopPropagation()
-        const imageUrl = img.currentSrc || img.src || img.getAttribute('src') || ''
-        if (!imageUrl) return
-        onOpenImage(imageUrl)
-      }
+  const renderPart = (content: string) => msg.html
+    ? <EmailHtml html={content} onOpenImage={onOpenImage} />
+    : <Text style={{ whiteSpace: 'pre-wrap', fontFamily: 'monospace' }} size="sm">{content}</Text>
 
-      node.addEventListener('click', handleClick)
-      return () => node.removeEventListener('click', handleClick)
-    }, [onOpenImage])
-    return (
-      <Box>
-        <div className="msg-body" ref={refCallback} style={{ overflowX: 'auto' }} dangerouslySetInnerHTML={{ __html: safe }} />
-      </Box>
-    )
-  }
   return (
-    <Text style={{ whiteSpace: 'pre-wrap', fontFamily: 'monospace' }} size="sm">
-      {isOutgoing ? msg.body.replace(/\n--\n[\s\S]*$/, '') : msg.body}
-    </Text>
+    <Box>
+      {renderPart(visible)}
+      {quoted && (
+        <MButton variant="subtle" color="gray" size="compact-xs" my="xs" aria-expanded={showQuoted} onClick={() => setShowQuoted((shown) => !shown)}>
+          {showQuoted ? 'Hide quoted text' : 'Show quoted text'}
+        </MButton>
+      )}
+      {quoted && showQuoted && renderPart(quoted)}
+    </Box>
   )
 }
 
