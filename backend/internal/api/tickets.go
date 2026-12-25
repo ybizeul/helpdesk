@@ -418,13 +418,19 @@ func (h *handlers) updateTicket(w http.ResponseWriter, r *http.Request) {
 
 	updateDoc := bson.M{"$set": updates}
 	if body.Status != nil {
+		unset := bson.M{}
 		if *body.Status == models.TicketStatusClosed {
 			if ticket.Status != models.TicketStatusClosed || ticket.ClosedAt == nil {
 				updates["closed_at"] = now
 			}
 		} else {
-			updateDoc["$unset"] = bson.M{"closed_at": ""}
+			unset["closed_at"] = ""
 		}
+		if *body.Status != models.TicketStatusParked {
+			unset["parked_until"] = ""
+			unset["parked_days"] = ""
+		}
+		updateDoc["$unset"] = unset
 	}
 
 	result, err := h.db.Tickets().UpdateByID(ctx, oid, updateDoc)
@@ -445,6 +451,7 @@ func (h *handlers) updateTicket(w http.ResponseWriter, r *http.Request) {
 type ticketUpdateRequest struct {
 	Subject   *string                `json:"subject"`
 	Status    *models.TicketStatus   `json:"status"`
+	ParkDays  int                    `json:"park_days"` // required when Status is parked
 	Priority  *models.TicketPriority `json:"priority"`
 	Tags      *[]string              `json:"tags"`
 	Requester *models.Requester      `json:"requester"`
@@ -464,6 +471,12 @@ func ticketUpdateFields(body ticketUpdateRequest, now time.Time) (bson.M, error)
 			return nil, fmt.Errorf("unknown status %q", *body.Status)
 		}
 		set["status"] = *body.Status
+		if *body.Status == models.TicketStatusParked {
+			if err := validateParkDays(body.ParkDays); err != nil {
+				return nil, err
+			}
+			setParkFields(set, body.ParkDays, now)
+		}
 	}
 	if body.Priority != nil {
 		if !validTicketPriority(*body.Priority) {
@@ -718,7 +731,7 @@ func (h *handlers) replyTicket(w http.ResponseWriter, r *http.Request) {
 	_, err = h.db.Tickets().UpdateByID(ctx, oid, bson.M{
 		"$push":  bson.M{"messages": msg},
 		"$set":   setFields,
-		"$unset": bson.M{"closed_at": ""},
+		"$unset": bson.M{"closed_at": "", "parked_until": "", "parked_days": ""},
 	})
 	if err != nil {
 		var ids []bson.ObjectID
@@ -1006,7 +1019,8 @@ func (h *handlers) changeTicketStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var body struct {
-		Status models.TicketStatus `json:"status"`
+		Status   models.TicketStatus `json:"status"`
+		ParkDays int                 `json:"park_days"`
 	}
 	if err := readJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "INVALID_JSON", err.Error())
@@ -1016,19 +1030,31 @@ func (h *handlers) changeTicketStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "INVALID_STATUS", fmt.Sprintf("unknown status %q", body.Status))
 		return
 	}
+	if body.Status == models.TicketStatusParked {
+		if err := validateParkDays(body.ParkDays); err != nil {
+			writeError(w, http.StatusBadRequest, "INVALID_PARK_DAYS", err.Error())
+			return
+		}
+	}
 
 	now := time.Now()
 	set := bson.M{"status": body.Status, "updated_at": now}
-	updateDoc := bson.M{"$set": set}
+	unset := bson.M{}
 	if body.Status == models.TicketStatusClosed {
 		if ticket.Status != models.TicketStatusClosed || ticket.ClosedAt == nil {
 			set["closed_at"] = now
 		}
 	} else {
-		updateDoc["$unset"] = bson.M{"closed_at": ""}
+		unset["closed_at"] = ""
+	}
+	if body.Status == models.TicketStatusParked {
+		setParkFields(set, body.ParkDays, now)
+	} else {
+		unset["parked_until"] = ""
+		unset["parked_days"] = ""
 	}
 
-	result, err := h.db.Tickets().UpdateByID(ctx, oid, updateDoc)
+	result, err := h.db.Tickets().UpdateByID(ctx, oid, bson.M{"$set": set, "$unset": unset})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "DB_ERROR", err.Error())
 		return
@@ -1657,9 +1683,10 @@ func (h *handlers) bulkTicketAction(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
 	var req struct {
-		IDs    []string `json:"ids"`
-		Action string   `json:"action"`
-		Status string   `json:"status,omitempty"`
+		IDs      []string `json:"ids"`
+		Action   string   `json:"action"`
+		Status   string   `json:"status,omitempty"`
+		ParkDays int      `json:"park_days,omitempty"`
 	}
 	if err := readJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "INVALID_JSON", err.Error())
@@ -1740,6 +1767,12 @@ func (h *handlers) bulkTicketAction(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "INVALID_STATUS", fmt.Sprintf("unknown status %q", req.Status))
 			return
 		}
+		if models.TicketStatus(req.Status) == models.TicketStatusParked {
+			if err := validateParkDays(req.ParkDays); err != nil {
+				writeError(w, http.StatusBadRequest, "INVALID_PARK_DAYS", err.Error())
+				return
+			}
+		}
 		now := time.Now()
 		var update any
 		if models.TicketStatus(req.Status) == models.TicketStatusClosed {
@@ -1756,12 +1789,18 @@ func (h *handlers) bulkTicketAction(w http.ResponseWriter, r *http.Request) {
 						now,
 					}}}},
 				}}},
+				bson.D{{Key: "$unset", Value: bson.A{"parked_until", "parked_days"}}},
 			}
 		} else {
-			update = bson.M{
-				"$set":   bson.M{"status": req.Status, "updated_at": now},
-				"$unset": bson.M{"closed_at": ""},
+			set := bson.M{"status": req.Status, "updated_at": now}
+			unset := bson.M{"closed_at": ""}
+			if models.TicketStatus(req.Status) == models.TicketStatusParked {
+				setParkFields(set, req.ParkDays, now)
+			} else {
+				unset["parked_until"] = ""
+				unset["parked_days"] = ""
 			}
+			update = bson.M{"$set": set, "$unset": unset}
 		}
 		result, err := h.db.Tickets().UpdateMany(ctx, filter, update)
 		if err != nil {

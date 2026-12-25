@@ -563,6 +563,8 @@ func (h *handlers) anonymizeCase(ctx context.Context, t models.Ticket, now time.
 			"thread_index":    "",
 			"hupload_share":   "",
 			"hupload_url":     "",
+			"parked_until":    "",
+			"parked_days":     "",
 		},
 	})
 	return err

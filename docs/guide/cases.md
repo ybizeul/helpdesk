@@ -105,7 +105,7 @@ Tick the checkboxes, or the one in the heading to select everything shown. A bar
 | Action | Effect |
 | --- | --- |
 | **Read** and **Unread** | Mark the selected cases as read or unread. |
-| **Status** | Set the same status on all of them. |
+| **Status** | Set the same status on all of them. For **Parked**, the number of days applies to all of them. |
 | **Merge** | Combine two or more cases into one. See [Merging cases](./ownership#merging-cases). |
 | **Delete** | Delete the selected cases for good. Admins only. |
 
