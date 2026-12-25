@@ -6,6 +6,7 @@ import { notifications } from '@mantine/notifications'
 import { api } from '../api/client'
 import { formatDistanceToNow } from 'date-fns'
 import { NewTicketModal } from '../components/NewTicketModal'
+import { ParkCaseModal } from '../components/ParkCaseModal'
 
 const statusColors: Record<string, string> = {
   unassigned: 'gray',
@@ -116,6 +117,7 @@ export const TicketListPage = forwardRef<TicketListHandle, TicketListPageProps>(
   const [fetching, setFetching] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [newTicketOpened, { open: openNewTicket, close: closeNewTicket }] = useDisclosure(false)
+  const [parkOpened, { open: openPark, close: closePark }] = useDisclosure(false)
   const knownIdsRef = useRef<Set<string> | null>(null)
   const isMobile = useMediaQuery('(max-width: 768px)')
   const canDelete = currentUser?.role === 'admin'
@@ -258,11 +260,11 @@ export const TicketListPage = forwardRef<TicketListHandle, TicketListPageProps>(
     else setSelected(new Set(tickets.map(t => t.id)))
   }
 
-  const bulkAction = async (action: string, extra?: Record<string, string>) => {
+  const bulkAction = async (action: string, extra?: { status?: string; park_days?: number }): Promise<boolean> => {
     const ids = Array.from(selected)
     if (action === 'delete' && !canDelete) {
       notifications.show({ title: 'Forbidden', message: 'Only admins can delete cases', color: 'red' })
-      return
+      return false
     }
     try {
       await api.tickets.bulk(ids, action, extra)
@@ -272,8 +274,10 @@ export const TicketListPage = forwardRef<TicketListHandle, TicketListPageProps>(
       if (action === 'mark_read' || action === 'mark_unread' || action === 'delete') onMailboxCountChange?.()
       const labels: Record<string, string> = { delete: 'Deleted', mark_read: 'Marked as read', mark_unread: 'Marked as unread', set_status: `Status changed` }
       notifications.show({ title: labels[action] || action, message: `${ids.length} case(s)`, color: 'green' })
+      return true
     } catch (e: any) {
       notifications.show({ title: 'Error', message: e.message, color: 'red' })
+      return false
     }
   }
 
@@ -381,7 +385,7 @@ export const TicketListPage = forwardRef<TicketListHandle, TicketListPageProps>(
                   <Menu.Item leftSection={<Badge color="orange" size="xs" circle />} onClick={() => bulkAction('set_status', { status: 'active' })}>Active</Menu.Item>
                   <Menu.Item leftSection={<Badge color="green" size="xs" circle />} onClick={() => bulkAction('set_status', { status: 'waiting' })}>Waiting</Menu.Item>
                   <Menu.Item leftSection={<Badge color="dark" size="xs" circle />} onClick={() => bulkAction('set_status', { status: 'closed' })}>Closed</Menu.Item>
-                  <Menu.Item leftSection={<Badge color="#6c757d" size="xs" circle />} onClick={() => bulkAction('set_status', { status: 'parked' })}>Parked</Menu.Item>
+                  <Menu.Item leftSection={<Badge color="#6c757d" size="xs" circle />} onClick={openPark}>Parked</Menu.Item>
                 </Menu.Dropdown>
               </Menu>
             </>
@@ -587,6 +591,12 @@ export const TicketListPage = forwardRef<TicketListHandle, TicketListPageProps>(
           <Button color="red" onClick={() => { setConfirmDelete(false); bulkAction('delete') }}>Delete</Button>
         </Group>
       </Modal>
+      <ParkCaseModal
+        opened={parkOpened}
+        onClose={closePark}
+        count={selected.size}
+        onPark={(days) => bulkAction('set_status', { status: 'parked', park_days: days })}
+      />
       <NewTicketModal
         opened={newTicketOpened}
         onClose={closeNewTicket}

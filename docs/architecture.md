@@ -33,11 +33,12 @@ The web app uses hash routing (`/#/...`). The server never needs to know the rou
 
 ## One process
 
-A running Helpdesk is one process with three activities:
+A running Helpdesk is one process with four activities:
 
 1. **Serving** HTTP: the API, and the files of the web app.
 2. **Polling**: a loop that reads every enabled mailbox with an IMAP host, then waits for the shortest poll interval (60 seconds by default). Each fetch is limited to 2 minutes.
 3. **Notifying**: after a fetch that created or updated cases, a goroutine sends Pushover and email notifications to the people who asked for them.
+4. **Unparking**: once a day, a loop makes the parked cases whose period has passed `active` again.
 
 Sign-in state that is not in the database lives in the memory of the process: OIDC sign-ins in progress, WebAuthn challenges and the login rate limit. That is why Helpdesk is meant to run as a [single instance](./guide/deployment#run-a-single-instance).
 

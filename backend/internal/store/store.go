@@ -446,6 +446,7 @@ func (db *DB) EnsureIndexes(ctx context.Context) error {
 		{"tickets", mongo.IndexModel{Keys: bson.D{{Key: "number", Value: 1}}, Options: options.Index().SetUnique(true).SetSparse(true)}},
 		{"tickets", mongo.IndexModel{Keys: bson.D{{Key: "status", Value: 1}, {Key: "updated_at", Value: -1}}}},
 		{"tickets", mongo.IndexModel{Keys: bson.D{{Key: "status", Value: 1}, {Key: "closed_at", Value: 1}}}},
+		{"tickets", mongo.IndexModel{Keys: bson.D{{Key: "status", Value: 1}, {Key: "parked_until", Value: 1}}}},
 		{"tickets", mongo.IndexModel{Keys: bson.D{{Key: "assignee_id", Value: 1}}}},
 		{"tickets", mongo.IndexModel{Keys: bson.D{{Key: "email_thread_id", Value: 1}}}},
 		{"tickets", mongo.IndexModel{Keys: bson.D{{Key: "requester.email", Value: 1}}}},

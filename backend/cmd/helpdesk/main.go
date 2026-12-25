@@ -139,12 +139,17 @@ func main() {
 	stopRetention := make(chan struct{})
 	go runRetention(db, stopRetention)
 
+	// Start background worker that brings parked cases back
+	stopUnpark := make(chan struct{})
+	go runUnpark(db, stopUnpark)
+
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
 
 	close(stopPoller)
 	close(stopRetention)
+	close(stopUnpark)
 	slog.Info("shutting down server")
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer shutdownCancel()
@@ -215,6 +220,28 @@ func pollEmails(db *store.DB, stop <-chan struct{}) {
 		case <-stop:
 			return
 		case <-time.After(minInterval):
+		}
+	}
+}
+
+func runUnpark(db *store.DB, stop <-chan struct{}) {
+	const unparkInterval = 24 * time.Hour
+
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		count, err := api.RunUnpark(ctx, db, time.Now())
+		cancel()
+		if err != nil {
+			slog.Error("unparking cases failed", "error", err)
+		}
+		if count > 0 {
+			slog.Info("parked cases back to active", "count", count)
+		}
+
+		select {
+		case <-stop:
+			return
+		case <-time.After(unparkInterval):
 		}
 	}
 }

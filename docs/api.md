@@ -38,7 +38,7 @@ Success responses are JSON, or `204 No Content` when there is nothing to return.
 
 | Status | Codes |
 | --- | --- |
-| `400` | `INVALID_JSON`, `INVALID_ID`, `INVALID_INDEX`, `INVALID_OWNER`, `INVALID_ACTION`, `INVALID_SLUG`, `MISSING_FIELDS`, `MISSING_STATUS`, `NO_IDS`, `TOO_FEW`, `NOT_FOUND`, `SUBJECT_REQUIRED`, `NAME_REQUIRED`, `PASSWORD_TOO_SHORT`, `AVATAR_TOO_LARGE`, `NO_EMAIL_CONFIG`, `SMTP_NOT_CONFIGURED`, `HUPLOAD_NOT_CONFIGURED`, `HUPLOAD_INVALID_CONFIG` |
+| `400` | `INVALID_JSON`, `INVALID_ID`, `INVALID_INDEX`, `INVALID_OWNER`, `INVALID_ACTION`, `INVALID_SLUG`, `MISSING_FIELDS`, `MISSING_STATUS`, `INVALID_PARK_DAYS`, `NO_IDS`, `TOO_FEW`, `NOT_FOUND`, `SUBJECT_REQUIRED`, `NAME_REQUIRED`, `PASSWORD_TOO_SHORT`, `AVATAR_TOO_LARGE`, `NO_EMAIL_CONFIG`, `SMTP_NOT_CONFIGURED`, `HUPLOAD_NOT_CONFIGURED`, `HUPLOAD_INVALID_CONFIG` |
 | `401` | `UNAUTHORIZED`, `INVALID_CREDENTIALS` |
 | `403` | `FORBIDDEN`, `WRONG_PASSWORD`, `LOCAL_LOGIN_DISABLED`, `LAST_ADMIN` |
 | `404` | `TICKET_NOT_FOUND`, `USER_NOT_FOUND`, `MAILBOX_NOT_FOUND`, `ATTACHMENT_NOT_FOUND` |
@@ -57,7 +57,7 @@ In the API, a case is a **ticket**. Statuses are `unassigned`, `active`, `waitin
 | `GET /tickets` | List cases. See the query parameters below. |
 | `POST /tickets` | Create a case from `subject` (required), `mailbox_id`, `requester`, `priority` (default `normal`) and `tags`. Other fields, messages included, are ignored: send the first message with `POST /tickets/{id}/reply`. Returns `201` with the case. |
 | `GET /tickets/{id}` | One case, with its messages. Marks it as read. `{id}` is the case id, **or the case number**, for example `/tickets/1042`. |
-| `PUT /tickets/{id}` | Change `subject`, `status`, `priority`, `tags` or `requester`. Other fields are ignored. `400 INVALID_UPDATE` for an empty subject or an unknown status or priority. |
+| `PUT /tickets/{id}` | Change `subject`, `status` (with `park_days` for `parked`), `priority`, `tags` or `requester`. Other fields are ignored. `400 INVALID_UPDATE` for an empty subject, an unknown status or priority, or `parked` without a valid `park_days`. |
 | `DELETE /tickets/{id}` | **Admin.** Delete the case and move its source emails to the Deleted folder. |
 | `POST /tickets/{id}/reply` | Reply to the requester. |
 | `POST /tickets/{id}/note` | Add a private note. |
@@ -117,7 +117,7 @@ The message is added to the case, the status becomes `waiting`, and the caller b
 | Route | Body |
 | --- | --- |
 | `POST /tickets/{id}/note` | `{"body": "...", "html": "..."}` |
-| `PUT /tickets/{id}/status` | `{"status": "closed"}` |
+| `PUT /tickets/{id}/status` | `{"status": "closed"}`, or `{"status": "parked", "park_days": 7}`. `park_days` is required to park a case: a whole number from 1 to 3650, or `400 INVALID_PARK_DAYS`. |
 | `PUT /tickets/{id}/subject` | `{"subject": "New subject"}` |
 | `PUT /tickets/{id}/owner` | `{"owner_id": "<user id>"}`. The user must be an admin or have access to the case's mailbox, or `400 INVALID_OWNER`. |
 
@@ -132,7 +132,7 @@ Setting an owner, or claiming, moves an `unassigned` case to `active`. See [Owne
 | `action` | Effect | Response |
 | --- | --- | --- |
 | `mark_read`, `mark_unread` | Change the unread flag. | `{"updated": 2}` |
-| `set_status` | Needs `status`. | `{"updated": 2}` |
+| `set_status` | Needs `status`, and `park_days` when the status is `parked`. | `{"updated": 2}` |
 | `delete` | **Admin.** | `{"deleted": 2}` |
 
 Cases in mailboxes the caller cannot access are silently left out.

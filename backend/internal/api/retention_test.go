@@ -345,9 +345,10 @@ func TestClosedAtResetsOnReopenAndRestartsOnClose(t *testing.T) {
 
 	// 4. Bulk set_status to parked -> unsets closed_at.
 	req = adminRequest(http.MethodPost, "/api/v1/tickets/bulk", map[string]any{
-		"ids":    []string{idHex},
-		"action": "set_status",
-		"status": "parked",
+		"ids":       []string{idHex},
+		"action":    "set_status",
+		"status":    "parked",
+		"park_days": 7,
 	})
 	rec = httptest.NewRecorder()
 	h.bulkTicketAction(rec, req)

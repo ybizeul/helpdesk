@@ -79,6 +79,10 @@ type Ticket struct {
 	CreatedAt     time.Time      `bson:"created_at" json:"created_at"`
 	UpdatedAt     time.Time      `bson:"updated_at" json:"updated_at"`
 	ClosedAt      *time.Time     `bson:"closed_at,omitempty" json:"closed_at,omitempty"`
+	// ParkedUntil and ParkedDays are set only while the case is parked. Cases
+	// parked before the period existed have neither, and stay parked.
+	ParkedUntil *time.Time `bson:"parked_until,omitempty" json:"parked_until,omitempty"`
+	ParkedDays  int        `bson:"parked_days,omitempty" json:"parked_days,omitempty"`
 	// ErasedAt is set when the customer's data was removed from the case but
 	// the case itself was kept for statistics.
 	ErasedAt *time.Time `bson:"erased_at,omitempty" json:"erased_at,omitempty"`

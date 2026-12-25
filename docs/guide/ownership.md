@@ -32,9 +32,15 @@ Every case has one of five statuses. Click the status badge in the case header t
 | `active` | orange | Someone owns the case and it needs their attention. |
 | `waiting` | green | The team replied and is waiting for the customer. |
 | `closed` | black | Done. |
-| `parked` | dark grey | Set aside on purpose, but not closed. |
+| `parked` | dark grey | Set aside for a number of days, but not closed. |
 
 `closed` and `parked` cases are hidden from the default **All open** list. They are not counted in a mailbox's unread badge either. Use the status filter, or [search](./search), to find them.
+
+### Parking a case
+
+When you set a case to `parked`, Helpdesk asks for how many days, from 1 to 3650. Once that period has passed, the case becomes `active` again, with the private note **Case back to active after being parked 7 days**. Helpdesk checks once a day.
+
+If the status changes before then, because the customer replied or someone changed it, the period is forgotten and no note is added. Cases that were parked before Helpdesk asked for a period stay parked until someone changes their status.
 
 ### How the status changes by itself
 
@@ -47,6 +53,7 @@ Every case has one of five statuses. Click the status badge in the case header t
 | Someone sends a reply | `waiting` |
 | Someone presses **Reply & Leave Active** | `active` |
 | Someone presses **Reply & Close** | `closed` |
+| The period of a `parked` case has passed | `active` |
 | Someone creates a case with **New** and writes a message | `waiting` |
 
 A customer's reply changes the status whatever it was, `closed` and `parked` included. You never need to reopen a case by hand when the customer answers. A private note changes nothing.

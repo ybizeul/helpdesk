@@ -34,6 +34,7 @@ The code calls a case a *ticket*, and a regular user an *agent*. The web app cal
 | `thread_topic`, `thread_index` | string | Outlook threading headers. |
 | `hupload_share`, `hupload_url` | string | The case's upload share. See [Hupload](./guide/hupload). |
 | `closed_at` | date | Set when the case becomes `closed`, and cleared when it stops being closed. Used by [case retention](./guide/retention). Missing on cases that are not closed. |
+| `parked_until`, `parked_days` | date, int | When a parked case becomes active again, and the number of days that was chosen. Missing on cases that are not parked, and on cases parked before the period existed. |
 | `erased_at` | date | Set when the customer's data was erased but the case was kept. See [Customer data](./guide/customer-data). |
 | `created_at`, `updated_at` | date | |
 
@@ -42,7 +43,7 @@ Each entry of `messages`:
 | Field | Type | Notes |
 | --- | --- | --- |
 | `message_id` | string | The `Message-ID` header. For a reply, the id Helpdesk generated. Used to avoid importing a message twice. |
-| `from` | string | Sender. For a private note, the id of the user who wrote it. |
+| `from` | string | Sender. For a private note, the id of the user who wrote it, or `system` for a note added by Helpdesk. |
 | `to`, `cc` | array of string | |
 | `subject` | string | |
 | `body`, `html` | string | Plain-text and HTML versions. |
@@ -59,6 +60,7 @@ Each entry of `messages`:
 | `number` | Unique, sparse. |
 | `status`, `updated_at` (descending) | |
 | `status`, `closed_at` (ascending) | Used by case retention. |
+| `status`, `parked_until` (ascending) | Used to bring parked cases back. |
 | `assignee_id`, `email_thread_id`, `requester.email`, `mailbox_id` | One index each. |
 | `subject`, `requester.name`, `requester.email`, `tags`, `messages.body` | Text index `tickets_text`, no language (so no stemming), with weights 10, 5, 8, 4 and 1. This is what [word search](./guide/search) uses. |
 

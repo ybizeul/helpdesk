@@ -5,6 +5,7 @@ import { IconRefresh, IconSend, IconArrowLeft, IconTrash, IconExternalLink, Icon
 import { api } from '../api/client'
 import { formatDistanceToNow } from 'date-fns'
 import { ReplyEditor } from '../components/ReplyEditor'
+import { ParkCaseModal } from '../components/ParkCaseModal'
 import { notifications } from '@mantine/notifications'
 import { useDisclosure, useMediaQuery } from '@mantine/hooks'
 import DOMPurify from 'dompurify'
@@ -307,6 +308,7 @@ export function TicketDetailPage({ ticketId: propId, onBack, onTicketUpdate, onN
   const [resendIdx, setResendIdx] = useState<number | null>(null)
   const [deleteOpened, { open: openDelete, close: closeDelete }] = useDisclosure(false)
   const [deleteMessageOpened, { open: openDeleteMessage, close: closeDeleteMessage }] = useDisclosure(false)
+  const [parkOpened, { open: openPark, close: closePark }] = useDisclosure(false)
   const [deleteMessageIdx, setDeleteMessageIdx] = useState<number | null>(null)
   const [previewImageSrc, setPreviewImageSrc] = useState<string | null>(null)
   const [previewZoom, setPreviewZoom] = useState(1)
@@ -420,9 +422,26 @@ export function TicketDetailPage({ ticketId: propId, onBack, onTicketUpdate, onN
 
   const handleSetStatus = async (status: string) => {
     if (!id) return
+    if (status === 'parked') {
+      openPark()
+      return
+    }
     await api.tickets.setStatus(id, status)
     api.tickets.get(id).then(setTicket)
     onTicketUpdate?.()
+  }
+
+  const handlePark = async (days: number): Promise<boolean> => {
+    if (!id) return false
+    try {
+      await api.tickets.setStatus(id, 'parked', days)
+    } catch (e: unknown) {
+      notifications.show({ title: 'Could not park case', message: e instanceof Error ? e.message : 'Failed to update status', color: 'red' })
+      return false
+    }
+    api.tickets.get(id).then(setTicket)
+    onTicketUpdate?.()
+    return true
   }
 
   const confirmDeleteMessage = async () => {
@@ -1000,6 +1019,8 @@ export function TicketDetailPage({ ticketId: propId, onBack, onTicketUpdate, onN
       </Stack>
 
       </Box>
+
+      <ParkCaseModal opened={parkOpened} onClose={closePark} onPark={handlePark} />
 
       <Modal opened={deleteOpened} onClose={closeDelete} title="Delete ticket" centered size="sm">
         <Text size="sm" mb="md">Are you sure you want to delete this ticket? This action cannot be undone.</Text>

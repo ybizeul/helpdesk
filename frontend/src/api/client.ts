@@ -95,7 +95,7 @@ export const api = {
     create: (data: any) => request<any>('/tickets', { method: 'POST', body: JSON.stringify(data) }),
     update: (id: string, data: any) => request<void>(`/tickets/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
     delete: (id: string) => request<void>(`/tickets/${id}`, { method: 'DELETE' }),
-    bulk: (ids: string[], action: string, extra?: Record<string, string>) => request<any>('/tickets/bulk', { method: 'POST', body: JSON.stringify({ ids, action, ...extra }) }),
+    bulk: (ids: string[], action: string, extra?: { status?: string; park_days?: number }) => request<any>('/tickets/bulk', { method: 'POST', body: JSON.stringify({ ids, action, ...extra }) }),
     merge: (ids: string[]) => request<any>('/tickets/merge', { method: 'POST', body: JSON.stringify({ ids }) }),
     reply: (id: string, msg: any, files?: File[]) => {
       if (!files?.length) return request<any>(`/tickets/${id}/reply`, { method: 'POST', body: JSON.stringify(msg) })
@@ -112,7 +112,7 @@ export const api = {
     assign: (id: string, assigneeId: string) => request<void>(`/tickets/${id}/assign`, { method: 'PUT', body: JSON.stringify({ assignee_id: assigneeId }) }),
     claim: (id: string) => request<void>(`/tickets/${id}/claim`, { method: 'PUT' }),
     setOwner: (id: string, ownerId: string) => request<void>(`/tickets/${id}/owner`, { method: 'PUT', body: JSON.stringify({ owner_id: ownerId }) }),
-    setStatus: (id: string, status: string) => request<void>(`/tickets/${id}/status`, { method: 'PUT', body: JSON.stringify({ status }) }),
+    setStatus: (id: string, status: string, parkDays?: number) => request<void>(`/tickets/${id}/status`, { method: 'PUT', body: JSON.stringify({ status, park_days: parkDays }) }),
     rename: (id: string, subject: string) => request<void>(`/tickets/${id}/subject`, { method: 'PUT', body: JSON.stringify({ subject }) }),
   },
   users: {

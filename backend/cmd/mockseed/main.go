@@ -323,6 +323,14 @@ func buildMockTickets(now time.Time, mailboxID string, userIDs map[string]string
 			ownerID = userIDs["mock-triage@tynsoe.org"]
 		}
 
+		var parkedUntil *time.Time
+		parkedDays := 0
+		if status == models.TicketStatusParked {
+			parkedDays = 7
+			until := now.Add(7 * 24 * time.Hour)
+			parkedUntil = &until
+		}
+
 		tickets = append(tickets, models.Ticket{
 			Number:        numberBase + i,
 			MailboxID:     mailboxID,
@@ -338,6 +346,8 @@ func buildMockTickets(now time.Time, mailboxID string, userIDs map[string]string
 			Unread:        i%3 == 0,
 			CreatedAt:     createdAt,
 			UpdatedAt:     updatedAt,
+			ParkedUntil:   parkedUntil,
+			ParkedDays:    parkedDays,
 		})
 	}
 
