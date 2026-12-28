@@ -45,3 +45,18 @@ archives:
         formats:
           - zip
     name_template: "helpdesk_{{ .Os }}_{{ .Arch }}"
+
+changelog:
+  sort: asc
+  groups:
+    - title: Features
+      regexp: '^.*?feat(\([^)]+\))?!?:.+$'
+      order: 0
+    - title: Bug Fixes
+      regexp: '^.*?fix(\([^)]+\))?!?:.+$'
+      order: 1
+    - title: Chores
+      regexp: '^.*?chore(\([^)]+\))?!?:.+$'
+      order: 2
+    - title: Others
+      order: 999
